@@ -1,0 +1,122 @@
+import json
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+
+import api_client as api
+from config import settings
+from manager import Player, manager
+from matchmaking import Matchmaker, QueueEntry
+from protocol import (
+    C_CANCEL_QUEUE, C_FIND_MATCH, S_CONNECTED, S_ERROR, S_MATCH_FOUND,
+    S_QUEUE_CANCELLED, S_QUEUED, make_msg,
+)
+
+log = logging.getLogger("coderace.main")
+GAME_MODES = {"speed_duel", "bug_hunt", "optimization"}
+
+
+async def start_match(a: QueueEntry, b: QueueEntry):
+    """Appelée quand deux joueurs sont appariés."""
+    # Un joueur a pu se déconnecter entre-temps : on remet l'autre en file
+    for me, other in ((a, b), (b, a)):
+        if not manager.is_online(me.username):
+            if manager.is_online(other.username):
+                await matchmaker.add(other)
+            return
+
+    try:
+        match = await api.create_match(a.username, b.username, a.game_mode)
+        problem = await api.get_problem(match["problem_id"])
+    except api.ApiError as error:
+        for entry in (a, b):
+            await manager.send(entry.username, make_msg(
+                S_ERROR, {"reason": f"match creation failed: {error.detail}"}))
+        return
+
+    # ÉTAPE 3 : c'est ici qu'on créera la salle (Room) du duel
+    for me, opponent in ((a, b), (b, a)):
+        await manager.send(me.username, make_msg(S_MATCH_FOUND, {
+            "match_id": match["id"],
+            "game_mode": match["game_mode"],
+            "duration_seconds": settings.match_duration_seconds,
+            "opponent": {"username": opponent.username, "elo": opponent.elo},
+            "problem": problem,
+        }))
+
+
+matchmaker = Matchmaker(on_pair=start_match)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    matchmaker.start()
+    yield
+    await matchmaker.stop()
+    await api.close()
+
+
+app = FastAPI(title="CodeRace Realtime Engine", lifespan=lifespan)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "online": len(manager.active),
+            "queued": len(matchmaker.queue)}
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket, token: str = ""):
+    # Un navigateur ne peut pas mettre d'en-tête sur un WebSocket : le JWT passe en paramètre d'URL
+    await ws.accept()
+    try:
+        profile = await api.get_me(token)
+    except api.ApiError:
+        await ws.send_json(make_msg(S_ERROR, {"reason": "authentication failed"}))
+        await ws.close(code=4401)
+        return
+
+    player = Player(user_id=profile["id"], username=profile["username"],
+                    elo=profile["elo_rating"], ws=ws)
+    await manager.register(player)
+    await manager.send(player.username, make_msg(S_CONNECTED, {
+        "username": player.username, "elo": player.elo,
+        "rank_tier": profile["rank_tier"]}))
+
+    try:
+        while True:
+            try:
+                message = await ws.receive_json()
+            except (json.JSONDecodeError, ValueError):
+                await manager.send(player.username, make_msg(S_ERROR, {"reason": "invalid JSON"}))
+                continue
+            if not isinstance(message, dict):
+                continue
+
+            msg_type, data = message.get("type"), message.get("data") or {}
+
+            if msg_type == C_FIND_MATCH:
+                mode = data.get("game_mode", "speed_duel")
+                if mode not in GAME_MODES:
+                    await manager.send(player.username, make_msg(S_ERROR, {"reason": "unknown game_mode"}))
+                    continue
+                added = await matchmaker.add(QueueEntry(player.username, player.elo, mode))
+                if added:
+                    await manager.send(player.username, make_msg(
+                        S_QUEUED, {"game_mode": mode, "queue_size": len(matchmaker.queue)}))
+                else:
+                    await manager.send(player.username, make_msg(S_ERROR, {"reason": "already in queue"}))
+
+            elif msg_type == C_CANCEL_QUEUE:
+                await matchmaker.remove(player.username)
+                await manager.send(player.username, make_msg(S_QUEUE_CANCELLED))
+
+            else:
+                await manager.send(player.username, make_msg(S_ERROR, {"reason": f"unhandled: {msg_type}"}))
+
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if manager.disconnect(player):
+            await matchmaker.remove(player.username)
