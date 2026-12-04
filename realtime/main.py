@@ -12,6 +12,7 @@ from protocol import (
     C_CANCEL_QUEUE, C_FIND_MATCH, S_CONNECTED, S_ERROR, S_MATCH_FOUND,
     S_QUEUE_CANCELLED, S_QUEUED, make_msg,
 )
+from room import registry
 
 log = logging.getLogger("coderace.main")
 GAME_MODES = {"speed_duel", "bug_hunt", "optimization"}
@@ -35,7 +36,6 @@ async def start_match(a: QueueEntry, b: QueueEntry):
                 S_ERROR, {"reason": f"match creation failed: {error.detail}"}))
         return
 
-    # ÉTAPE 3 : c'est ici qu'on créera la salle (Room) du duel
     for me, opponent in ((a, b), (b, a)):
         await manager.send(me.username, make_msg(S_MATCH_FOUND, {
             "match_id": match["id"],
@@ -44,6 +44,11 @@ async def start_match(a: QueueEntry, b: QueueEntry):
             "opponent": {"username": opponent.username, "elo": opponent.elo},
             "problem": problem,
         }))
+
+    # La salle du duel : compte à rebours, puis chronomètre
+    room = registry.create(
+        match["id"], [a.username, b.username], settings.match_duration_seconds)
+    room.start()
 
 
 matchmaker = Matchmaker(on_pair=start_match)
@@ -63,7 +68,7 @@ app = FastAPI(title="CodeRace Realtime Engine", lifespan=lifespan)
 @app.get("/health")
 async def health():
     return {"status": "ok", "online": len(manager.active),
-            "queued": len(matchmaker.queue)}
+            "queued": len(matchmaker.queue), "rooms": len(registry.by_match)}
 
 
 @app.websocket("/ws")
@@ -97,6 +102,9 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
             msg_type, data = message.get("type"), message.get("data") or {}
 
             if msg_type == C_FIND_MATCH:
+                if registry.get_by_player(player.username):
+                    await manager.send(player.username, make_msg(S_ERROR, {"reason": "already in match"}))
+                    continue
                 mode = data.get("game_mode", "speed_duel")
                 if mode not in GAME_MODES:
                     await manager.send(player.username, make_msg(S_ERROR, {"reason": "unknown game_mode"}))
