@@ -4,6 +4,7 @@ import math
 import time
 
 from manager import manager
+import api_client
 from protocol import S_COUNTDOWN, S_MATCH_END, S_MATCH_START, S_TICK, make_msg
 
 log = logging.getLogger("coderace.room")
@@ -65,8 +66,17 @@ class Room:
         if self._task and self._task is not asyncio.current_task():
             self._task.cancel()
         await self.broadcast(S_MATCH_END, {"match_id": self.match_id, "reason": reason, **extra})
-        self.registry.remove(self)
-
+        winner = extra.get("winner")
+        try:
+            await api_client.finish_match(
+                self.match_id,
+                winner_username=winner,
+                abandoned=(reason != "timeout" and winner is None),
+            )
+        except api_client.ApiError as error:
+            log.error("finish_match failed for match %s: %s", self.match_id, error)
+        finally:
+            self.registry.remove(self)
 
 class RoomRegistry:
     """Le carnet des salles ouvertes : retrouver la salle d'un joueur."""

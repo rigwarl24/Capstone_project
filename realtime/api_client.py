@@ -53,5 +53,15 @@ async def get_problem(problem_id: int) -> dict:
     return await _request("GET", f"{settings.backend_url}/api/problems/{problem_id}")
 
 
+async def finish_match(match_id: int, winner_username: str | None = None,
+                       abandoned: bool = False) -> dict:
+    """Dit à l'API que le match est terminé (sinon il reste in_progress)."""
+    return await _request(
+        "POST", f"{settings.backend_url}/api/matches/{match_id}/finish",
+        headers=_internal_headers(),
+        json={"winner_username": winner_username, "abandoned": abandoned},
+    ) 
+
+
 async def close():
     await _client.aclose()
