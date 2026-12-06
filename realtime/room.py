@@ -65,6 +65,10 @@ class Room:
         self.ended = True
         if self._task and self._task is not asyncio.current_task():
             self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
         await self.broadcast(S_MATCH_END, {"match_id": self.match_id, "reason": reason, **extra})
         winner = extra.get("winner")
         try:

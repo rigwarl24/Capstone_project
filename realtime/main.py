@@ -128,3 +128,7 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
     finally:
         if manager.disconnect(player):
             await matchmaker.remove(player.username)
+            room = registry.get_by_player(player.username)
+            log.warning("deconnexion de %s, salle: %s", player.username, room)
+            if room:
+                await room.end("opponent_disconnected")

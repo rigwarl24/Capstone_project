@@ -1,4 +1,5 @@
 fastapi
 uvicorn[standard]
 httpx
-pydantic-settings 
+pydantic-settings
+websockets
