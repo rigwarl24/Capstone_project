@@ -82,6 +82,13 @@ class Room:
         finally:
             self.registry.remove(self)
 
+    async def forfeit(self, username: str):
+        if self.ended or self.started_at is None or username not in self.players:
+            return
+        winner = next(player for player in self.players if player != username)
+        await self.end("forfeit", winner=winner)
+
+
 class RoomRegistry:
     """Le carnet des salles ouvertes : retrouver la salle d'un joueur."""
 
