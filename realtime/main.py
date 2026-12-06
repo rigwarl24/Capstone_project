@@ -1,6 +1,7 @@
 import json
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
@@ -129,6 +130,12 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
         if manager.disconnect(player):
             await matchmaker.remove(player.username)
             room = registry.get_by_player(player.username)
-            log.warning("deconnexion de %s, salle: %s", player.username, room)
+            log.warning(
+                "deconnexion de %s à %s, salle: %s, match_id: %s",
+                player.username,
+                datetime.now().strftime("%H:%M:%S"),
+                room,
+                room.match_id if room else "aucune",
+            )
             if room:
                 await room.end("opponent_disconnected")
