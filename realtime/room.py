@@ -2,6 +2,7 @@ import asyncio
 import logging
 import math
 import time
+from numbers import Real
 
 from manager import manager
 import api_client
@@ -19,11 +20,12 @@ class Room:
     """Un duel entre deux joueurs : compte à rebours, puis chronomètre."""
 
     def __init__(
-        self, match_id: int, problem_id: int, players: list[str],
+        self, match_id: int, problem_id: int, game_mode: str, players: list[str],
         duration_seconds: int, registry,
     ):
         self.match_id = match_id
         self.problem_id = problem_id
+        self.game_mode = game_mode
         self.players = players
         self.duration = duration_seconds
         self.registry = registry
@@ -33,6 +35,8 @@ class Room:
         self._last_progress_at: dict[str, float] = {}
         self._last_submission_at: dict[str, float] = {}
         self._submissions_in_progress: set[str] = set()
+        self._optimization_results: dict[str, dict] = {}
+        self._accepted_submission_order = 0
 
     def start(self):
         self._task = asyncio.create_task(self._run())
@@ -61,7 +65,14 @@ class Room:
                     "match_id": self.match_id, "remaining": math.ceil(self.remaining())})
                 await asyncio.sleep(1)
 
-            await self.end("timeout")
+            if self.game_mode == "optimization":
+                winner = self._optimization_winner()
+                extra = {"optimization_results": self._optimization_results_payload()}
+                if winner is not None:
+                    extra["winner"] = winner
+                await self.end("timeout", **extra)
+            else:
+                await self.end("timeout")
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -73,6 +84,8 @@ class Room:
         if self.ended:
             return
         self.ended = True
+        if self.game_mode == "optimization":
+            extra.setdefault("optimization_results", self._optimization_results_payload())
         await self._finish(reason, extra)
 
     async def _finish(self, reason: str, extra: dict):
@@ -115,6 +128,58 @@ class Room:
         await manager.send(opponent, make_msg(
             S_OPPONENT_PROGRESS, {"match_id": self.match_id, "chars": chars}))
 
+    def _optimization_results_payload(self) -> dict:
+        results = {}
+        for username in self.players:
+            result = self._optimization_results.get(username)
+            results[username] = {
+                "runtime_ms": result["runtime_ms"] if result else None,
+                "memory_kb": result["memory_kb"] if result else None,
+            }
+        return results
+
+    def _optimization_winner(self) -> str | None:
+        if not self._optimization_results:
+            return None
+        return min(
+            self._optimization_results,
+            key=lambda username: (
+                self._optimization_results[username]["runtime_ms"],
+                self._optimization_results[username]["memory_kb"],
+                self._optimization_results[username]["accepted_order"],
+            ),
+        )
+
+    def _record_optimization_result(self, username: str, result: dict) -> bool:
+        runtime_ms = result.get("runtime_ms")
+        memory_kb = result.get("memory_kb")
+        if not all(
+            isinstance(value, Real)
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and value >= 0
+            for value in (runtime_ms, memory_kb)
+        ):
+            return False
+
+        previous = self._optimization_results.get(username)
+        if previous is None:
+            self._accepted_submission_order += 1
+            accepted_order = self._accepted_submission_order
+        else:
+            accepted_order = previous["accepted_order"]
+            if (runtime_ms, memory_kb) >= (
+                previous["runtime_ms"], previous["memory_kb"],
+            ):
+                return True
+
+        self._optimization_results[username] = {
+            "runtime_ms": runtime_ms,
+            "memory_kb": memory_kb,
+            "accepted_order": accepted_order,
+        }
+        return True
+
     async def submit(self, username: str, code: str):
         if self.ended or self.started_at is None:
             await manager.send(
@@ -154,7 +219,25 @@ class Room:
                 "output_limit_exceeded", "internal_error",
             }:
                 verdict = "internal_error"
-            solves_match = verdict == "accepted" and not self.ended
+            if (
+                self.game_mode == "optimization"
+                and verdict == "accepted"
+                and not self.ended
+                and not self._record_optimization_result(username, result)
+            ):
+                verdict = "internal_error"
+
+            if self.game_mode == "optimization":
+                solves_match = (
+                    verdict == "accepted"
+                    and not self.ended
+                    and len(self._optimization_results) == len(self.players)
+                )
+                winner = self._optimization_winner() if solves_match else None
+            else:
+                solves_match = verdict == "accepted" and not self.ended
+                winner = username if solves_match else None
+
             if solves_match:
                 self.ended = True
                 if self._task and self._task is not asyncio.current_task():
@@ -179,7 +262,10 @@ class Room:
                 "message": messages[verdict],
             }))
             if solves_match:
-                await self._finish("solved", {"winner": username})
+                extra = {"winner": winner}
+                if self.game_mode == "optimization":
+                    extra["optimization_results"] = self._optimization_results_payload()
+                await self._finish("solved", extra)
         finally:
             self._submissions_in_progress.discard(username)
 
@@ -192,9 +278,10 @@ class RoomRegistry:
         self.by_player: dict[str, Room] = {}
 
     def create(
-        self, match_id: int, problem_id: int, players: list[str], duration_seconds: int,
+        self, match_id: int, problem_id: int, game_mode: str, players: list[str],
+        duration_seconds: int,
     ) -> Room:
-        room = Room(match_id, problem_id, players, duration_seconds, self)
+        room = Room(match_id, problem_id, game_mode, players, duration_seconds, self)
         self.by_match[match_id] = room
         for username in players:
             self.by_player[username] = room

@@ -72,7 +72,7 @@ Pour les autres types non gérés, le serveur répond également
 | `tick` | `{"match_id": int, "remaining": int}` | `{"type":"tick","data":{"match_id":12,"remaining":20}}` | Envoyé environ une fois par seconde tant que le match n’est pas terminé. `remaining` est arrondi vers le haut. |
 | `opponent_progress` | `{"match_id": int, "chars": int}` | `{"type":"opponent_progress","data":{"match_id":12,"chars":42}}` | Envoyé uniquement à l’adversaire quand un `code_pulse` valide est relayé pendant le match. |
 | `submit_result` | `{"match_id": int, "verdict": string, "passed": int, "total": int, "message": string}` | `{"type":"submit_result","data":{"match_id":12,"verdict":"wrong_answer","passed":0,"total":2,"message":"Wrong answer"}}` | Envoyé uniquement au joueur qui a soumis, après réponse du juge. Verdicts prévus : `accepted`, `wrong_answer`, `compile_error`, `runtime_error`, `time_limit_exceeded`, `memory_limit_exceeded`, `output_limit_exceeded`, `internal_error`. Si le juge est indisponible : `internal_error`, `passed: 0`, `total: 0`, `message: "judge unavailable"`. |
-| `match_end` | `{"match_id": int, "reason": string, "winner"?: string}` | `{"type":"match_end","data":{"match_id":12,"reason":"solved","winner":"Jeremie_Boyoma"}}` | Envoyé aux deux joueurs quand le match se termine. `winner` n’est présent que lorsqu’un gagnant est fourni. |
+| `match_end` | `{"match_id": int, "reason": string, "winner"?: string, "optimization_results"?: {"<username>": {"runtime_ms": number|null, "memory_kb": number|null}}}` | En mode standard : `{"type":"match_end","data":{"match_id":12,"reason":"solved","winner":"Jeremie_Boyoma"}}`. En optimization : `{"type":"match_end","data":{"match_id":12,"reason":"solved","winner":"Louu_Mutumbi","optimization_results":{"Jeremie_Boyoma":{"runtime_ms":25,"memory_kb":300},"Louu_Mutumbi":{"runtime_ms":12,"memory_kb":700}}}}` | Envoyé aux deux joueurs quand le match se termine. En mode `optimization`, `optimization_results` contient une entrée par joueur; les métriques sont `null` si ce joueur n’a pas eu de soumission acceptée. À expiration, `reason` reste `timeout`; `winner` peut être présent si un seul joueur a une solution acceptée. |
 | `error` | `{"reason": string}` | `{"type":"error","data":{"reason":"invalid code"}}` | Exemples de raisons : `authentication failed`, `invalid JSON`, `already in match`, `unknown game_mode`, `already in queue`, `not in match`, `invalid chars`, `invalid code`, `match not running`, `too many submissions`, `unhandled: <type>` et `match creation failed: <détail API>`. |
 
 Pour `submit_result`, le moteur n’envoie pas le texte de la réponse brute du
@@ -129,10 +129,10 @@ Les raisons émises par le code actuel sont :
 
 | `reason` | Sens | `winner` |
 |---|---|---|
-| `timeout` | Le chronomètre est arrivé à zéro. | Absent. |
+| `timeout` | Le chronomètre est arrivé à zéro. | Absent en modes standards et si aucun joueur n’a accepté en mode optimization; en optimization, le seul joueur avec une solution acceptée gagne. |
 | `opponent_disconnected` | Un joueur s’est déconnecté pendant qu’il avait une salle. | Absent dans l’implémentation actuelle. |
 | `forfeit` | Un joueur a abandonné après le début du chronomètre. | L’autre joueur. |
-| `solved` | Une soumission a été acceptée avant toute autre fin du match. | Le joueur dont la soumission a été acceptée en premier. |
+| `solved` | Une soumission a été acceptée avant toute autre fin du match; en mode optimization, les deux joueurs ont soumis une solution acceptée. | Modes standards : premier joueur accepté. Optimization : temps le plus faible, puis mémoire la plus faible, puis première solution acceptée en cas d’égalité parfaite. |
 | `error` | La tâche de salle a rencontré une exception. | Absent. |
 
 Le client ne doit donc pas supposer que `winner` est toujours présent.
@@ -156,8 +156,10 @@ Le client ne doit donc pas supposer que `winner` est toujours présent.
    `opponent_progress`, jamais le code.
 7. **Soumission** : envoyer `submit` avec le code complet. La requête est traitée
    en tâche asynchrone; continuer à lire le WebSocket. Le soumetteur reçoit
-   `submit_result`. En cas de verdict `accepted`, le match se termine avec
-   `reason: "solved"`.
+   `submit_result`. Dans les modes standards, le premier verdict `accepted`
+   termine le match avec `reason: "solved"`. En mode `optimization`, le client
+   doit attendre les deux solutions acceptées ou la fin du chronomètre; le
+   résultat comparatif est fourni dans `match_end.optimization_results`.
 8. **Autres fins possibles** : `forfeit`, déconnexion de l’adversaire, timeout
    ou erreur de la salle peuvent aussi produire `match_end`.
 9. **Fin** : à `match_end`, arrêter l’interface du match et ne plus envoyer de
@@ -182,6 +184,14 @@ Le client ne doit donc pas supposer que `winner` est toujours présent.
   `MATCH_DURATION_SECONDS=20`; une valeur configurée dans l’environnement peut
   la remplacer.
 - Modes actuellement acceptés : `speed_duel`, `bug_hunt`, `optimization`.
+- En mode `optimization`, une solution acceptée est enregistrée avec
+  `runtime_ms` et `memory_kb` fournis par le sandbox. Une meilleure soumission
+  acceptée remplace la précédente pour ce joueur. Le match se termine dès que
+  les deux joueurs ont une solution acceptée, ou à l’expiration du chronomètre.
+  Le runtime le plus faible gagne, puis la mémoire la plus faible; en cas
+  d’égalité parfaite, la première solution acceptée gagne. À l’expiration, un
+  unique joueur ayant une solution acceptée gagne avec `reason: "timeout"`; si
+  aucun n’a de solution acceptée, il n’y a pas de `winner`.
 - Le matchmaking apparie uniquement des joueurs du même mode. La fenêtre Elo
   commence à 100 points, augmente de 25 points par seconde d’attente et est
   plafonnée à 800 points.
@@ -218,10 +228,13 @@ distincts. L’API backend sur le port `8000` doit être lancée séparément.
    python test_forfeit.py
    python test_pulse.py
    python test_submit.py
+   python test_optimization.py
    ```
 
-   `test_submit.py` a besoin du faux sandbox actif sur le port `8001`. Les autres
-   tests ont besoin du moteur et de l’API actifs sur leurs ports habituels.
+   `test_submit.py` et `test_optimization.py` ont besoin du faux sandbox actif
+   sur le port `8001`. Tous les tests ont besoin du moteur et de l’API actifs sur
+   leurs ports habituels. Le test d’optimisation attend la durée réelle du match
+   dans son scénario avec une seule solution acceptée.
 
 ## Points à confirmer avec l’équipe
 

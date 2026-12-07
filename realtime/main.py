@@ -49,7 +49,8 @@ async def start_match(a: QueueEntry, b: QueueEntry):
 
     # La salle du duel : compte à rebours, puis chronomètre
     room = registry.create(
-        match["id"], match["problem_id"], [a.username, b.username],
+        match["id"], match["problem_id"], match["game_mode"],
+        [a.username, b.username],
         settings.match_duration_seconds)
     room.start()
 
