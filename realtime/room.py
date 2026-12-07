@@ -5,7 +5,9 @@ import time
 
 from manager import manager
 import api_client
-from protocol import S_COUNTDOWN, S_MATCH_END, S_MATCH_START, S_TICK, make_msg
+from protocol import (
+    S_COUNTDOWN, S_MATCH_END, S_MATCH_START, S_OPPONENT_PROGRESS, S_TICK, make_msg,
+)
 
 log = logging.getLogger("coderace.room")
 
@@ -23,6 +25,7 @@ class Room:
         self.started_at: float | None = None
         self.ended = False
         self._task: asyncio.Task | None = None
+        self._last_progress_at: dict[str, float] = {}
 
     def start(self):
         self._task = asyncio.create_task(self._run())
@@ -87,6 +90,20 @@ class Room:
             return
         winner = next(player for player in self.players if player != username)
         await self.end("forfeit", winner=winner)
+
+    async def relay_progress(self, username: str, chars: int):
+        if self.ended or self.started_at is None or username not in self.players:
+            return
+
+        now = time.monotonic()
+        last_sent = self._last_progress_at.get(username)
+        if last_sent is not None and now - last_sent < 0.5:
+            return
+
+        opponent = next(player for player in self.players if player != username)
+        self._last_progress_at[username] = now
+        await manager.send(opponent, make_msg(
+            S_OPPONENT_PROGRESS, {"match_id": self.match_id, "chars": chars}))
 
 
 class RoomRegistry:

@@ -10,8 +10,8 @@ from config import settings
 from manager import Player, manager
 from matchmaking import Matchmaker, QueueEntry
 from protocol import (
-    C_CANCEL_QUEUE, C_FIND_MATCH, C_FORFEIT, S_CONNECTED, S_ERROR, S_MATCH_FOUND,
-    S_QUEUE_CANCELLED, S_QUEUED, make_msg,
+    C_CANCEL_QUEUE, C_CODE_PULSE, C_FIND_MATCH, C_FORFEIT, S_CONNECTED, S_ERROR,
+    S_MATCH_FOUND, S_QUEUE_CANCELLED, S_QUEUED, make_msg,
 )
 from room import registry
 
@@ -128,6 +128,21 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
                         player.username, make_msg(S_ERROR, {"reason": "not in match"}))
                 else:
                     await room.forfeit(player.username)
+
+            elif msg_type == C_CODE_PULSE:
+                room = registry.get_by_player(player.username)
+                if room is None:
+                    continue
+                chars = data.get("chars") if isinstance(data, dict) else None
+                if (
+                    not isinstance(chars, int)
+                    or isinstance(chars, bool)
+                    or not 0 <= chars <= 100000
+                ):
+                    await manager.send(
+                        player.username, make_msg(S_ERROR, {"reason": "invalid chars"}))
+                else:
+                    await room.relay_progress(player.username, chars)
 
             else:
                 await manager.send(player.username, make_msg(S_ERROR, {"reason": f"unhandled: {msg_type}"}))

@@ -17,6 +17,7 @@
   <button onclick="send('find_match', {game_mode: document.getElementById('mode').value})">2. Find Match</button>
   <button onclick="send('cancel_queue')">Annuler</button>
   <button onclick="send('forfeit')">Abandonner</button>
+  <button onclick="simulateTyping()">Simuler frappe</button>
   <button onclick="disconnect()">Déconnecter</button>
   <pre id="log" style="background:#111;color:#0f0;padding:10px;height:340px;overflow:auto"></pre>
 
@@ -47,6 +48,12 @@
     function send(type, data = {}) {
       ws.send(JSON.stringify({ type, data }));
       log("-> " + type);
+    }
+
+    function simulateTyping() {
+      const chars = Math.floor(Math.random() * 491) + 10;
+      ws.send(JSON.stringify({ type: "code_pulse", data: { chars } }));
+      log("-> code_pulse (" + chars + ")");
     }
 
     function disconnect() {
