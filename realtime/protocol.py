@@ -17,6 +17,7 @@ S_TICK = "tick"
 S_OPPONENT_PROGRESS = "opponent_progress"
 S_MATCH_END = "match_end"
 S_ERROR = "error"
+S_SUBMIT_RESULT = "submit_result"
 
 
 def make_msg(msg_type: str, data: dict | None = None) -> dict:

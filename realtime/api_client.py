@@ -63,5 +63,31 @@ async def finish_match(match_id: int, winner_username: str | None = None,
     ) 
 
 
+async def execute_code(problem_id: int, code: str, scope: str = "all") -> dict:
+    try:
+        response = await _client.post(
+            f"{settings.sandbox_url}/api/execute",
+            headers=_internal_headers(),
+            json={"problem_id": problem_id, "code": code, "scope": scope},
+            timeout=15,
+        )
+    except httpx.HTTPError as error:
+        raise ApiError(502, "Sandbox unavailable") from error
+
+    if response.status_code != 200:
+        raise ApiError(
+            response.status_code,
+            f"Sandbox returned HTTP {response.status_code}",
+        )
+
+    try:
+        result = response.json()
+    except ValueError as error:
+        raise ApiError(502, "Sandbox returned invalid JSON") from error
+    if not isinstance(result, dict):
+        raise ApiError(502, "Sandbox returned an invalid response")
+    return result
+
+
 async def close():
     await _client.aclose()

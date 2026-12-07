@@ -8,6 +8,9 @@
   <h3>Test CodeRace Realtime</h3>
   <p>Colle ici la réponse du login (ou juste le access_token) :</p>
   <textarea id="token" rows="5" cols="90"></textarea><br><br>
+  <label for="code">Code à soumettre</label><br>
+  <textarea id="code" rows="12" cols="90"></textarea><br>
+  <button onclick="send('submit', {code: document.getElementById('code').value})">Soumettre</button>
   <select id="mode">
     <option>speed_duel</option>
     <option>bug_hunt</option>

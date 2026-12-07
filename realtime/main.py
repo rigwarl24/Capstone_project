@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
@@ -10,8 +11,8 @@ from config import settings
 from manager import Player, manager
 from matchmaking import Matchmaker, QueueEntry
 from protocol import (
-    C_CANCEL_QUEUE, C_CODE_PULSE, C_FIND_MATCH, C_FORFEIT, S_CONNECTED, S_ERROR,
-    S_MATCH_FOUND, S_QUEUE_CANCELLED, S_QUEUED, make_msg,
+    C_CANCEL_QUEUE, C_CODE_PULSE, C_FIND_MATCH, C_FORFEIT, C_SUBMIT, S_CONNECTED,
+    S_ERROR, S_MATCH_FOUND, S_QUEUE_CANCELLED, S_QUEUED, make_msg,
 )
 from room import registry
 
@@ -48,7 +49,8 @@ async def start_match(a: QueueEntry, b: QueueEntry):
 
     # La salle du duel : compte à rebours, puis chronomètre
     room = registry.create(
-        match["id"], [a.username, b.username], settings.match_duration_seconds)
+        match["id"], match["problem_id"], [a.username, b.username],
+        settings.match_duration_seconds)
     room.start()
 
 
@@ -143,6 +145,19 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
                         player.username, make_msg(S_ERROR, {"reason": "invalid chars"}))
                 else:
                     await room.relay_progress(player.username, chars)
+
+            elif msg_type == C_SUBMIT:
+                room = registry.get_by_player(player.username)
+                if room is None:
+                    await manager.send(
+                        player.username, make_msg(S_ERROR, {"reason": "not in match"}))
+                    continue
+                code = data.get("code") if isinstance(data, dict) else None
+                if not isinstance(code, str) or not code.strip() or len(code) > 50000:
+                    await manager.send(
+                        player.username, make_msg(S_ERROR, {"reason": "invalid code"}))
+                    continue
+                asyncio.create_task(room.submit(player.username, code))
 
             else:
                 await manager.send(player.username, make_msg(S_ERROR, {"reason": f"unhandled: {msg_type}"}))
