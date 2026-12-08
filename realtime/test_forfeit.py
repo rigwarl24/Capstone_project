@@ -56,7 +56,9 @@ async def wait_for_type(queue: asyncio.Queue, message_type: str, timeout: float)
             return message
 
 
-async def ensure_no_ticks(queue: asyncio.Queue, username: str, timeout: float):
+async def ensure_no_post_end_activity(
+    queue: asyncio.Queue, username: str, timeout: float,
+):
     deadline = time.monotonic() + timeout
     while True:
         remaining = deadline - time.monotonic()
@@ -66,8 +68,10 @@ async def ensure_no_ticks(queue: asyncio.Queue, username: str, timeout: float):
             message = await asyncio.wait_for(queue.get(), remaining)
         except asyncio.TimeoutError:
             return
-        if message.get("type") == "tick":
-            raise AssertionError(f"{username} received a tick after match_end: {message}")
+        if message.get("type") in {"match_start", "tick", "match_end"}:
+            raise AssertionError(
+                f"{username} received {message.get('type')} after match_end: {message}"
+            )
 
 
 async def run_test() -> bool:
@@ -102,18 +106,22 @@ async def run_test() -> bool:
             )
             print(f"-> {username}: find_match (speed_duel)")
 
+        match_found = await asyncio.gather(*(
+            wait_for_type(queues[username], "match_found", MATCH_START_TIMEOUT)
+            for username, _ in PLAYERS
+        ))
+        match_id = match_found[0].get("data", {}).get("match_id")
+        if match_found[1].get("data", {}).get("match_id") != match_id:
+            raise AssertionError("Players received different match_id values")
         await asyncio.gather(*(
-            wait_for_type(queues[username], "match_start", MATCH_START_TIMEOUT)
+            wait_for_type(queues[username], "countdown", MATCH_START_TIMEOUT)
             for username, _ in PLAYERS
         ))
 
         jeremie = PLAYERS[0][0]
         louu = PLAYERS[1][0]
-        for _ in range(2):
-            await wait_for_type(queues[jeremie], "tick", MATCH_START_TIMEOUT)
-
         await sockets[louu].send(json.dumps({"type": "forfeit", "data": {}}))
-        print(f"-> {louu}: forfeit")
+        print(f"-> {louu}: forfeit during countdown")
 
         end_messages = await asyncio.gather(*(
             wait_for_type(queues[username], "match_end", MATCH_END_TIMEOUT)
@@ -121,6 +129,11 @@ async def run_test() -> bool:
         ))
         for username, message in zip((jeremie, louu), end_messages):
             data = message.get("data", {})
+            if data.get("match_id") != match_id:
+                raise AssertionError(
+                    f"{username} expected match_id={match_id}, "
+                    f"got {data.get('match_id')!r}"
+                )
             if data.get("reason") != "forfeit":
                 raise AssertionError(
                     f"{username} expected reason='forfeit', got {data.get('reason')!r}"
@@ -131,7 +144,9 @@ async def run_test() -> bool:
                 )
 
         await asyncio.gather(*(
-            ensure_no_ticks(queues[username], username, POST_END_QUIET_PERIOD)
+            ensure_no_post_end_activity(
+                queues[username], username, POST_END_QUIET_PERIOD,
+            )
             for username, _ in PLAYERS
         ))
         return True
@@ -153,8 +168,8 @@ def main() -> int:
         return 1
     if passed:
         print(
-            "PASS: les deux joueurs ont reçu forfeit avec Jeremie gagnant; "
-            "aucun tick après match_end."
+            "PASS: forfeit accepté pendant le compte à rebours avec Jeremie gagnant; "
+            "aucun démarrage, tick ou match_end en double."
         )
         return 0
     print("FAIL")

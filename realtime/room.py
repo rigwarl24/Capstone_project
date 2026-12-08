@@ -101,7 +101,10 @@ class Room:
             await api_client.finish_match(
                 self.match_id,
                 winner_username=winner,
-                abandoned=(reason != "timeout" and winner is None),
+                abandoned=(
+                    reason == "forfeit"
+                    or (reason != "timeout" and winner is None)
+                ),
             )
         except api_client.ApiError as error:
             log.error("finish_match failed for match %s: %s", self.match_id, error)
@@ -109,7 +112,7 @@ class Room:
             self.registry.remove(self)
 
     async def forfeit(self, username: str):
-        if self.ended or self.started_at is None or username not in self.players:
+        if self.ended or username not in self.players:
             return
         winner = next(player for player in self.players if player != username)
         await self.end("forfeit", winner=winner)

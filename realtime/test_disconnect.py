@@ -120,10 +120,17 @@ async def run_test() -> bool:
             MATCH_END_TIMEOUT,
         )
         end_received_at = time.monotonic()
-        end_reason = end_message.get("data", {}).get("reason")
+        end_data = end_message.get("data", {})
+        end_reason = end_data.get("reason")
         if end_reason != "opponent_disconnected":
             raise AssertionError(
                 f"Expected opponent_disconnected, received {end_reason!r}"
+            )
+        expected_winner = PLAYERS[0][0]
+        if end_data.get("winner") != expected_winner:
+            raise AssertionError(
+                f"Expected winner={expected_winner!r}, "
+                f"received {end_data.get('winner')!r}"
             )
         if end_received_at - disconnected_at > MATCH_END_TIMEOUT:
             raise AssertionError("match_end arrived after the 5-second deadline")
@@ -137,8 +144,10 @@ async def run_test() -> bool:
                 message = await asyncio.wait_for(jeremie_queue.get(), remaining)
             except asyncio.TimeoutError:
                 break
-            if message.get("type") == "tick":
-                raise AssertionError(f"Tick received after match_end: {message}")
+            if message.get("type") in {"tick", "match_end"}:
+                raise AssertionError(
+                    f"Unexpected {message.get('type')} after match_end: {message}"
+                )
 
         return True
     finally:
@@ -158,7 +167,10 @@ def main() -> int:
         print(f"FAIL: {type(error).__name__}: {error}")
         return 1
     if passed:
-        print("PASS: opponent_disconnected reçu en moins de 5 s; aucun tick après match_end.")
+        print(
+            "PASS: opponent_disconnected avec le joueur connecté gagnant; "
+            "aucune fin de match ni aucun tick en double."
+        )
         return 0
     print("FAIL")
     return 1

@@ -53,8 +53,8 @@ est ignoré.
 | `cancel_queue` | Aucune donnée utilisée; envoyer `{}`. | `{"type":"cancel_queue","data":{}}` | Répond `queue_cancelled`, y compris si le joueur n’était pas dans la file. |
 | `code_pulse` | `{"chars": <entier entre 0 et 100000 inclus>}`. Les booléens ne sont pas considérés comme des entiers valides. | `{"type":"code_pulse","data":{"chars":42}}` | Si le joueur n’a pas de salle, le message est ignoré silencieusement. Sinon, `error` avec `invalid chars` si `chars` est invalide. Les pulses trop rapprochés sont ignorés sans erreur. |
 | `submit` | `{"code": "<texte non vide de 1 à 50000 caractères>"}`. Les chaînes uniquement composées d’espaces sont rejetées. | `{"type":"submit","data":{"code":"def two_sum(nums, target):\n    return [0, 1]"}}` | `error` avec `not in match`, `invalid code`, `match not running` ou `too many submissions`. Une soumission valide déclenche un `submit_result` privé. |
-| `forfeit` | Aucune donnée utilisée; envoyer `{}`. | `{"type":"forfeit","data":{}}` | `error` avec `not in match` si le joueur n’a pas de salle. Pendant le compte à rebours ou après la fin, l’abandon ne fait rien et ne renvoie pas d’erreur. Sinon, le match se termine avec `reason: "forfeit"`. |
-| `test_result` | Aucun format de données défini dans le moteur. | `{"type":"test_result","data":{}}` | **Non géré** : le serveur répond `error` avec `reason: "unhandled: test_result"`. La constante existe dans `protocol.py`, mais le message n’est pas implémenté dans `main.py`. |
+| `forfeit` | Aucune donnée utilisée; envoyer `{}`. | `{"type":"forfeit","data":{}}` | `error` avec `not in match` si le joueur n’a pas de salle. Un abandon est accepté pendant le compte à rebours comme pendant le match : celui qui abandonne perd, son adversaire gagne et le match se termine avec `reason: "forfeit"`. Après la fin, l’abandon ne fait rien. |
+| `test_result` | Non prévu. | — | Le résultat des tests est déjà renvoyé par la soumission, dans le message `submit_result`. |
 
 Pour les autres types non gérés, le serveur répond également
 `error` avec `reason: "unhandled: <type>"`.
@@ -130,8 +130,8 @@ Les raisons émises par le code actuel sont :
 | `reason` | Sens | `winner` |
 |---|---|---|
 | `timeout` | Le chronomètre est arrivé à zéro. | Absent en modes standards et si aucun joueur n’a accepté en mode optimization; en optimization, le seul joueur avec une solution acceptée gagne. |
-| `opponent_disconnected` | Un joueur s’est déconnecté pendant qu’il avait une salle. | Absent dans l’implémentation actuelle. |
-| `forfeit` | Un joueur a abandonné après le début du chronomètre. | L’autre joueur. |
+| `opponent_disconnected` | Un joueur s’est déconnecté pendant qu’il avait une salle alors que l’autre est encore connecté. | Le joueur resté connecté. Si les deux joueurs sont déconnectés ou si le match est déjà terminé, aucune autre fin de match n’est envoyée. |
+| `forfeit` | Un joueur a abandonné pendant le compte à rebours ou le match. | L’autre joueur. |
 | `solved` | Une soumission a été acceptée avant toute autre fin du match; en mode optimization, les deux joueurs ont soumis une solution acceptée. | Modes standards : premier joueur accepté. Optimization : temps le plus faible, puis mémoire la plus faible, puis première solution acceptée en cas d’égalité parfaite. |
 | `error` | La tâche de salle a rencontré une exception. | Absent. |
 
@@ -235,9 +235,3 @@ distincts. L’API backend sur le port `8000` doit être lancée séparément.
    sur le port `8001`. Tous les tests ont besoin du moteur et de l’API actifs sur
    leurs ports habituels. Le test d’optimisation attend la durée réelle du match
    dans son scénario avec une seule solution acceptée.
-
-## Points à confirmer avec l’équipe
-
-- Confirmer si `test_result`, déclaré dans `protocol.py` mais non géré dans `main.py`, doit rester non pris en charge ou être implémenté.
-- Confirmer si `opponent_disconnected` doit rester sans `winner`, comme dans l’implémentation actuelle.
-- Confirmer si un `forfeit` reçu pendant le compte à rebours doit continuer à être ignoré sans réponse.

@@ -177,4 +177,12 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
                 room.match_id if room else "aucune",
             )
             if room:
-                await room.end("opponent_disconnected")
+                winner = next(
+                    username for username in room.players
+                    if username != player.username
+                )
+                if manager.is_online(winner):
+                    await room.end(
+                        "opponent_disconnected",
+                        winner=winner,
+                    )
