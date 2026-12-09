@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Test CodeRace Realtime</title>
+</head>
+<body>
+  <h3>Test CodeRace Realtime</h3>
+  <p>Colle ici la réponse du login (ou juste le access_token) :</p>
+  <textarea id="token" rows="5" cols="90"></textarea><br><br>
+  <label for="code">Code à soumettre</label><br>
+  <textarea id="code" rows="12" cols="90"></textarea><br>
+  <button onclick="send('submit', {code: document.getElementById('code').value})">Soumettre</button>
+  <select id="mode">
+    <option>speed_duel</option>
+    <option>bug_hunt</option>
+    <option>optimization</option>
+  </select>
+  <button onclick="connect()">1. Connecter</button>
+  <button onclick="send('find_match', {game_mode: document.getElementById('mode').value})">2. Find Match</button>
+  <button onclick="send('cancel_queue')">Annuler</button>
+  <button onclick="send('forfeit')">Abandonner</button>
+  <button onclick="simulateTyping()">Simuler frappe</button>
+  <button onclick="disconnect()">Déconnecter</button>
+  <pre id="log" style="background:#111;color:#0f0;padding:10px;height:340px;overflow:auto"></pre>
+
+  <script>
+    let ws;
+    const log = (t) => {
+      const el = document.getElementById("log");
+      el.textContent += t + "\n";
+      el.scrollTop = el.scrollHeight;
+    };
+
+    function getToken() {
+      const raw = document.getElementById("token").value.trim();
+      try {
+        const obj = JSON.parse(raw);
+        if (obj.access_token) return obj.access_token;
+      } catch (e) {}
+      return raw.replace(/^"|"$/g, "");
+    }
+
+    function connect() {
+      ws = new WebSocket("ws://127.0.0.1:8002/ws?token=" + encodeURIComponent(getToken()));
+      ws.onopen = () => log("✅ connecté au serveur");
+      ws.onmessage = (e) => log("<- " + e.data.slice(0, 500));
+      ws.onclose = (e) => log("❌ fermé (code " + e.code + ")");
+    }
+
+    function send(type, data = {}) {
+      ws.send(JSON.stringify({ type, data }));
+      log("-> " + type);
+    }
+
+    function simulateTyping() {
+      const chars = Math.floor(Math.random() * 491) + 10;
+      ws.send(JSON.stringify({ type: "code_pulse", data: { chars } }));
+      log("-> code_pulse (" + chars + ")");
+    }
+
+    function disconnect() {
+      if (!ws || ws.readyState === WebSocket.CLOSED) {
+        log("aucune connexion WebSocket active");
+        return;
+      }
+      ws.close();
+      log("déconnecté volontairement");
+    }
+  </script>
+</body>
+</html>
