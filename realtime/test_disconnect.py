@@ -23,7 +23,8 @@ PLAYERS = (
     ),
 )
 MATCH_START_TIMEOUT = 30
-MATCH_END_TIMEOUT = 5
+GRACE_PERIOD = 10
+MATCH_END_TIMEOUT = GRACE_PERIOD + 5
 POST_END_QUIET_PERIOD = 1.2
 
 
@@ -114,6 +115,11 @@ async def run_test() -> bool:
         transport.abort()
         disconnected_at = time.monotonic()
 
+        await wait_for_type(
+            jeremie_queue,
+            "opponent_connection_lost",
+            5,
+        )
         end_message = await wait_for_type(
             jeremie_queue,
             "match_end",
@@ -132,8 +138,11 @@ async def run_test() -> bool:
                 f"Expected winner={expected_winner!r}, "
                 f"received {end_data.get('winner')!r}"
             )
-        if end_received_at - disconnected_at > MATCH_END_TIMEOUT:
-            raise AssertionError("match_end arrived after the 5-second deadline")
+        elapsed = end_received_at - disconnected_at
+        if elapsed < GRACE_PERIOD - 1:
+            raise AssertionError("match_end arrived before the grace period elapsed")
+        if elapsed >= GRACE_PERIOD + 5:
+            raise AssertionError("match_end arrived after the grace-period deadline")
 
         quiet_deadline = time.monotonic() + POST_END_QUIET_PERIOD
         while True:
@@ -168,8 +177,8 @@ def main() -> int:
         return 1
     if passed:
         print(
-            "PASS: opponent_disconnected avec le joueur connecté gagnant; "
-            "aucune fin de match ni aucun tick en double."
+            "PASS: opponent_disconnected après le délai de grâce avec le joueur "
+            "connecté gagnant; aucune fin de match ni aucun tick en double."
         )
         return 0
     print("FAIL")

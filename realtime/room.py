@@ -6,9 +6,11 @@ from numbers import Real
 
 from manager import manager
 import api_client
+from config import settings
 from protocol import (
-    S_COUNTDOWN, S_ERROR, S_MATCH_END, S_MATCH_START, S_OPPONENT_PROGRESS,
-    S_SUBMIT_RESULT, S_TICK, make_msg,
+    S_COUNTDOWN, S_ERROR, S_MATCH_END, S_MATCH_START,
+    S_OPPONENT_CONNECTION_LOST, S_OPPONENT_PROGRESS, S_OPPONENT_RECONNECTED,
+    S_RECONNECTED, S_SUBMIT_RESULT, S_TICK, make_msg,
 )
 
 log = logging.getLogger("coderace.room")
@@ -32,6 +34,7 @@ class Room:
         self.started_at: float | None = None
         self.ended = False
         self._task: asyncio.Task | None = None
+        self._connection_loss_tasks: dict[str, asyncio.Task] = {}
         self._last_progress_at: dict[str, float] = {}
         self._last_submission_at: dict[str, float] = {}
         self._submissions_in_progress: set[str] = set()
@@ -89,6 +92,18 @@ class Room:
         await self._finish(reason, extra)
 
     async def _finish(self, reason: str, extra: dict):
+        current_task = asyncio.current_task()
+        connection_loss_tasks = list(self._connection_loss_tasks.values())
+        self._connection_loss_tasks.clear()
+        for task in connection_loss_tasks:
+            if task is not current_task:
+                task.cancel()
+        pending_tasks = [
+            task for task in connection_loss_tasks if task is not current_task
+        ]
+        if pending_tasks:
+            await asyncio.gather(*pending_tasks, return_exceptions=True)
+
         if self._task and self._task is not asyncio.current_task():
             self._task.cancel()
             try:
@@ -110,6 +125,65 @@ class Room:
             log.error("finish_match failed for match %s: %s", self.match_id, error)
         finally:
             self.registry.remove(self)
+
+    async def connection_lost(self, username: str):
+        if (
+            self.ended
+            or username not in self.players
+            or manager.is_online(username)
+        ):
+            return
+
+        previous_task = self._connection_loss_tasks.pop(username, None)
+        if previous_task is not None:
+            previous_task.cancel()
+
+        self._connection_loss_tasks[username] = asyncio.create_task(
+            self._expire_connection_grace(username))
+        opponent = next(player for player in self.players if player != username)
+        await manager.send(opponent, make_msg(
+            S_OPPONENT_CONNECTION_LOST, {
+                "match_id": self.match_id,
+                "seconds": settings.grace_period_seconds,
+            }))
+
+    async def _expire_connection_grace(self, username: str):
+        task = asyncio.current_task()
+        try:
+            await asyncio.sleep(settings.grace_period_seconds)
+            if (
+                self.ended
+                or manager.is_online(username)
+                or self._connection_loss_tasks.get(username) is not task
+            ):
+                return
+
+            winner = next(player for player in self.players if player != username)
+            await self.end("opponent_disconnected", winner=winner)
+        finally:
+            if self._connection_loss_tasks.get(username) is task:
+                del self._connection_loss_tasks[username]
+
+    async def connection_restored(self, username: str, websocket):
+        if (
+            self.ended
+            or username not in self.players
+            or manager.active.get(username) is None
+            or manager.active[username].ws is not websocket
+        ):
+            return
+
+        task = self._connection_loss_tasks.pop(username, None)
+        if task is not None:
+            task.cancel()
+
+        await manager.send(username, make_msg(S_RECONNECTED, {
+            "match_id": self.match_id,
+            "remaining": max(0, math.ceil(self.remaining())),
+        }))
+        opponent = next(player for player in self.players if player != username)
+        await manager.send(opponent, make_msg(
+            S_OPPONENT_RECONNECTED, {"match_id": self.match_id}))
 
     async def forfeit(self, username: str):
         if self.ended or username not in self.players:

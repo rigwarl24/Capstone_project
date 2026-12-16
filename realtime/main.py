@@ -92,6 +92,9 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
     await manager.send(player.username, make_msg(S_CONNECTED, {
         "username": player.username, "elo": player.elo,
         "rank_tier": profile["rank_tier"]}))
+    room = registry.get_by_player(player.username)
+    if room:
+        await room.connection_restored(player.username, ws)
 
     try:
         while True:
@@ -177,12 +180,4 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
                 room.match_id if room else "aucune",
             )
             if room:
-                winner = next(
-                    username for username in room.players
-                    if username != player.username
-                )
-                if manager.is_online(winner):
-                    await room.end(
-                        "opponent_disconnected",
-                        winner=winner,
-                    )
+                await room.connection_lost(player.username)
