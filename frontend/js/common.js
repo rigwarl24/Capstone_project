@@ -1,6 +1,7 @@
 // ===== Config: set USE_MOCK to false once the backend (Member 2) is ready =====
 const USE_MOCK = true;
 const API_URL = 'http://localhost:8000';
+const USE_REAL_AUTH = true;
 
 // ===== Ranks =====
 const RANKS = [
@@ -55,6 +56,23 @@ const api = {
     return u;
   },
   async login(username, password) {
+    if (USE_REAL_AUTH) {
+      const r = await fetch(API_URL + '/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ username, password }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Login failed');
+      const { access_token } = await r.json();
+      localStorage.setItem('cr_token', access_token);
+      const m = await fetch(API_URL + '/api/auth/me', { headers: { Authorization: 'Bearer ' + access_token } });
+      if (!m.ok) throw new Error('Could not load your profile');
+      const u = await m.json();
+      const user = { ...u, elo: u.elo_rating };
+      localStorage.setItem('cr_user', JSON.stringify(user));
+      return user;
+    }
+
     if (!USE_MOCK) {
       const d = await http('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
       localStorage.setItem('cr_token', d.token);
