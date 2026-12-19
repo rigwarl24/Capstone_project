@@ -164,8 +164,24 @@
         matchEnded = true;
         matchStarted = false;
         if (submitButton) submitButton.disabled = true;
-        const won = typeof me?.username === 'string' && data.winner === me.username;
+        const hasWinner = typeof data.winner === 'string';
+        const won = hasWinner && typeof me?.username === 'string' && data.winner === me.username;
         window.arena.onMatchEnd(won);
+
+        const elo = document.getElementById('mElo');
+        if (elo) {
+          elo.textContent = '';
+          elo.classList.add('hidden');
+        }
+        if (!hasWinner) {
+          const title = document.getElementById('mTitle');
+          const text = document.getElementById('mText');
+          if (title) {
+            title.textContent = 'Draw';
+            title.className = 'text-3xl font-extrabold tracking-tight text-slate-400';
+          }
+          if (text) text.textContent = 'Match nul.';
+        }
         break;
       }
       case 'opponent_connection_lost':
