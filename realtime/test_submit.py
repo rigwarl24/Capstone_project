@@ -153,7 +153,7 @@ async def run_test() -> bool:
 
         await sockets[jeremie].send(json.dumps({
             "type": "submit",
-            "data": {"code": "def two_sum(nums, target):\n    return [0, 1]"},
+            "data": {"code": "def two_sum(nums, target):\n    seen = {}\n    for i, n in enumerate(nums):\n        if target - n in seen:\n            return [seen[target - n], i]\n        seen[n] = i"},
         }))
         print(f"-> {jeremie}: submit (accepted)")
         _, accepted_result = await wait_for_type(
