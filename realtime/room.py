@@ -9,7 +9,7 @@ import api_client
 from config import settings
 from protocol import (
     S_COUNTDOWN, S_ERROR, S_MATCH_END, S_MATCH_START,
-    S_OPPONENT_CONNECTION_LOST, S_OPPONENT_PROGRESS, S_OPPONENT_RECONNECTED,
+    S_OPPONENT_CONNECTION_LOST, S_OPPONENT_PROGRESS, S_OPPONENT_RECONNECTED, S_OPPONENT_RESULT,
     S_RECONNECTED, S_SUBMIT_RESULT, S_TICK, make_msg,
 )
 
@@ -337,6 +337,12 @@ class Room:
                 "passed": passed if isinstance(passed, int) and not isinstance(passed, bool) else 0,
                 "total": total if isinstance(total, int) and not isinstance(total, bool) else 0,
                 "message": messages[verdict],
+            }))
+            opponent = next(player for player in self.players if player != username)
+            await manager.send(opponent, make_msg(S_OPPONENT_RESULT, {
+                "match_id": self.match_id,
+                "passed": passed if isinstance(passed, int) and not isinstance(passed, bool) else 0,
+                "total": total if isinstance(total, int) and not isinstance(total, bool) else 0,
             }))
             if solves_match:
                 extra = {"winner": winner}
