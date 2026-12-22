@@ -57,7 +57,7 @@ window.arena = {
     for (let i = 0; i < upto; i++) status[i] = i < r.passed ? 'pass' : 'fail';
     renderTests(); setBar('my', r.passed);
     log(r.message, r.passed >= upto ? 'ok' : 'err');
-    if (r.scope === 'all' && r.passed >= TOTAL) endMatch(true);
+    if (r.scope === 'all' && r.passed >= TOTAL && !r.wait) endMatch(true);
   },
   onMatchEnd: endMatch,
   onTyping: null, // e.g. send a keystroke-activity pulse through the WebSocket

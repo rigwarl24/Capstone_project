@@ -50,7 +50,7 @@
 
   function send(type, data) {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
-      log('La connexion temps réel est indisponible.');
+      log('Real-time connection is unavailable.');
       return false;
     }
     socket.send(JSON.stringify({ type, data }));
@@ -66,6 +66,11 @@
 
     const problem = pendingProblem;
     pendingProblem = null;
+    document.querySelectorAll('main > section h2').forEach(h => {
+      if (!/^(Example|Constraints)$/.test(h.textContent.trim())) return;
+      h.style.display = 'none';
+      if (h.nextElementSibling) h.nextElementSibling.style.display = 'none';
+    });
     if (typeof problem.starter_code === 'string') editor.setValue(problem.starter_code);
 
     const title = document.querySelector('main > section h1');
@@ -88,15 +93,15 @@
     if (data.verdict === 'accepted') {
       if (gameMode === 'optimization') {
         window.arena.onTestResult({
-          passed: VISIBLE_TESTS,
-          scope: 'visible',
-          message: message || 'Solution acceptée. En attente de la fin du duel.',
+          passed: TOTAL_TESTS,
+          scope: 'all', wait: true,
+          message: message || 'Solution accepted. Waiting for the duel to end.',
         });
       } else {
         window.arena.onTestResult({
           passed: TOTAL_TESTS,
           scope: 'all',
-          message: message || 'Solution acceptée.',
+          message: message || 'Solution accepted.',
         });
       }
       return;
@@ -109,7 +114,7 @@
     window.arena.onTestResult({
       passed,
       scope: 'all',
-      message: message || 'La solution n’a pas été acceptée.',
+      message: message || 'The solution was not accepted.',
     });
   }
 
@@ -119,16 +124,16 @@
 
     switch (message.type) {
       case 'connected':
-        setStatus('Connecté');
+        setStatus('Connected');
         retryDelay = 1000;
         if (matchId === null) send('find_match', { game_mode: gameMode });
         break;
       case 'queued':
-        setStatus('Recherche d’un adversaire…');
-        log('Recherche d’un adversaire en cours.');
+        setStatus('Looking for an opponent...');
+        log('Searching for an opponent.');
         break;
       case 'queue_cancelled':
-        setStatus('Recherche annulée');
+        setStatus('Search cancelled');
         break;
       case 'match_found':
         matchId = data.match_id;
@@ -138,24 +143,24 @@
         pendingProblem = data.problem;
         applyProblem();
         if (submitButton) submitButton.disabled = true;
-        setStatus('Adversaire trouvé');
-        log('Match trouvé. Préparez-vous.');
+        setStatus('Opponent found');
+        log('Match found. Get ready.');
         break;
       case 'countdown':
-        setStatus(`Début dans ${data.seconds}…`);
+        setStatus(`Starting in ${data.seconds}...`);
         setTimer(data.seconds);
         break;
       case 'match_start':
         matchStarted = true;
         if (submitButton) submitButton.disabled = false;
-        setStatus('En match');
+        setStatus('In match');
         if (Number.isFinite(data.duration_seconds)) setTimer(data.duration_seconds);
         break;
       case 'tick':
         setTimer(data.remaining);
         break;
       case 'opponent_progress':
-        setStatus(`Rédige son code… (${data.chars} caractères)`);
+        setStatus(`Writing code... (${data.chars} characters)`);
         break;
       case 'submit_result':
         formatResult(data);
@@ -178,6 +183,13 @@
         const hasWinner = typeof data.winner === 'string';
         const won = hasWinner && typeof me?.username === 'string' && data.winner === me.username;
         window.arena.onMatchEnd(won);
+        const resultText = document.getElementById('mText');
+        if (resultText && hasWinner) {
+          const reason = String(data.reason);
+          if (reason.includes('forfeit')) resultText.textContent = won ? 'Your opponent forfeited.' : 'You forfeited the match.';
+          else if (reason.includes('disconnect')) resultText.textContent = won ? 'Your opponent disconnected.' : 'You were disconnected.';
+          else if (gameMode === 'optimization') resultText.textContent = won ? 'Your solution was the most efficient.' : 'Your opponent had a more efficient solution.';
+        }
 
         const elo = document.getElementById('mElo');
         if (elo) {
@@ -191,24 +203,24 @@
             title.textContent = 'Draw';
             title.className = 'text-3xl font-extrabold tracking-tight text-slate-400';
           }
-          if (text) text.textContent = 'Match nul.';
+          if (text) text.textContent = 'No winner.';
         }
         break;
       }
       case 'opponent_connection_lost':
-        setStatus('Adversaire déconnecté');
-        log('La connexion de l’adversaire a été interrompue.');
+        setStatus('Opponent disconnected');
+        log('The opponent connection was lost.');
         break;
       case 'opponent_reconnected':
-        setStatus('Adversaire reconnecté');
-        log('L’adversaire est de retour.');
+        setStatus('Opponent reconnected');
+        log('The opponent is back.');
         break;
       case 'reconnected':
-        setStatus(matchId === null ? 'Connecté' : 'Connexion rétablie');
-        log('Connexion temps réel rétablie.');
+        setStatus(matchId === null ? 'Connected' : 'Connection restored');
+        log('Real-time connection restored.');
         break;
       case 'error':
-        log(`Erreur du serveur : ${data.reason || 'inconnue'}`);
+        log(`Server error: ${data.reason || 'unknown'}`);
         if (data.reason === 'authentication failed') matchEnded = true;
         break;
       default:
@@ -218,7 +230,7 @@
 
   function connect() {
     if (matchEnded) return;
-    setStatus(matchId === null ? 'Connexion…' : 'Reconnexion…');
+    setStatus(matchId === null ? 'Connecting...' : 'Reconnecting...');
     socket = new WebSocket(socketUrl);
     socket.addEventListener('open', () => { retryDelay = 1000; });
     socket.addEventListener('message', event => {
@@ -231,16 +243,16 @@
     socket.addEventListener('close', event => {
       if (event.code === 4401) {
         matchEnded = true;
-        setStatus('Authentification refusée');
-        log('Jeton invalide ou expiré. Reconnectez-vous.');
+        setStatus('Authentication refused');
+        log('Invalid or expired token. Please log in again.');
         return;
       }
       if (matchEnded) return;
-      setStatus('Connexion perdue. Reconnexion…');
+      setStatus('Connection lost. Reconnecting...');
       retryTimer = window.setTimeout(connect, retryDelay);
       retryDelay = Math.min(retryDelay * 2, 10000);
     });
-    socket.addEventListener('error', () => setStatus('Erreur de connexion'));
+    socket.addEventListener('error', () => setStatus('Connection error'));
   }
 
   // Les hooks transmettent les événements du serveur sans exposer le code adverse.
@@ -257,16 +269,16 @@
       if (!matchStarted || matchEnded) return;
       const code = typeof editor !== 'undefined' && editor ? editor.getValue() : '';
       if (!code.trim()) {
-        log('Le code ne peut pas être vide.');
+        log('Code cannot be empty.');
         return;
       }
       send('submit', { code });
-      log('Code envoyé au moteur de tests.');
+      log('Code sent to the test engine.');
     };
   }
 
   if (runButton) {
-    runButton.onclick = () => log('Le moteur ne propose pas de lancement des tests visibles séparément.');
+    runButton.onclick = () => log('Running visible tests separately is not supported.');
   }
 
   const confirmButton = document.getElementById('okF');
@@ -274,7 +286,7 @@
   if (confirmButton) {
     confirmButton.onclick = () => {
       if (confirmDialog) confirmDialog.classList.replace('flex', 'hidden');
-      if (send('forfeit', {})) log('Abandon envoyé.');
+      if (send('forfeit', {})) log('Forfeit sent.');
     };
   }
 
@@ -283,11 +295,11 @@
   if (typeof sim !== 'undefined') clearInterval(sim);
 
   if (typeof USE_REAL_AUTH !== 'undefined' && !USE_REAL_AUTH) {
-    setStatus('Authentification réelle désactivée');
-    log('Activez USE_REAL_AUTH dans common.js pour utiliser le moteur.');
+    setStatus('Real authentication disabled');
+    log('Enable USE_REAL_AUTH in common.js to use the engine.');
   } else if (!token) {
-    setStatus('Jeton manquant');
-    log('Reconnectez-vous pour obtenir un jeton.');
+    setStatus('Missing token');
+    log('Please log in again to get a token.');
   } else {
     connect();
   }
