@@ -160,6 +160,17 @@
       case 'submit_result':
         formatResult(data);
         break;
+      case 'opponent_result': {
+        const total = data.total > 0 ? data.total : TOTAL_TESTS;
+        const passed = Math.max(0, Math.min(TOTAL_TESTS, Math.floor((data.passed || 0) * TOTAL_TESTS / total)));
+        if (passed < TOTAL_TESTS) {
+          window.arena.onOpponentUpdate(passed);
+        } else {
+          document.getElementById('oppTxt').textContent = `${passed} / ${TOTAL_TESTS}`;
+          document.getElementById('oppBar').style.width = '100%';
+        }
+        break;
+      }
       case 'match_end': {
         matchEnded = true;
         matchStarted = false;
