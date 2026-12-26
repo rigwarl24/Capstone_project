@@ -35,14 +35,16 @@ tailwind.config = { darkMode: "class", theme: { extend: { fontFamily: {
       <div class="mt-4 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"><div id="prog" class="h-2 rounded-full bg-indigo-500" style="width:0%"></div></div>
       <p id="progTxt" class="mt-1.5 text-xs text-slate-500"></p>
     </div>
-    <a href="arena.html" class="btn-primary">Find Match</a>
+    <button id="findMatch" class="btn-primary">Find Match</button>
   </section>
+
+  <div class="mt-4 flex flex-wrap items-center gap-2"><span class="mr-1 text-sm text-slate-500">Game mode</span><div data-mode-picker class="flex flex-wrap gap-2"></div></div>
 
   <section id="stats" class="mt-6 grid grid-cols-2 gap-4 md:grid-cols-4"></section>
 
   <h2 class="mb-3 mt-10 text-lg font-semibold">Match history</h2>
   <div class="card overflow-x-auto">
-    <table class="w-full text-sm">
+    <table class="whitespace-nowrap w-full text-sm">
       <thead class="border-b border-slate-200 dark:border-slate-800"><tr>
         <th class="th">Date</th><th class="th">Opponent</th><th class="th">Mode</th><th class="th">Result</th><th class="th text-right">Elo</th></tr></thead>
       <tbody id="hist" class="divide-y divide-slate-200 dark:divide-slate-800"></tbody>
@@ -52,21 +54,46 @@ tailwind.config = { darkMode: "class", theme: { extend: { fontFamily: {
 <footer id="footer"></footer>
 <script>
 (async () => {
-  const u = getUser(); if (!u) return location.href = 'login.html';
-  const total = u.wins + u.losses, rate = total ? Math.round(u.wins / total * 100) : 0;
-  avatar.textContent = u.username[0].toUpperCase();
-  name.textContent = u.username; badge.innerHTML = rankBadge(u.elo);
-  eloLine.textContent = `${u.elo} Elo`;
+  const $ = id => document.getElementById(id);
+  if (!getUser()) return location.href = 'login.html';
+  $('findMatch').onclick = () => goToMatch();
+  const message = text => { $('hist').innerHTML = '<tr><td colspan="5" class="td text-center text-slate-500"></td></tr>'; $('hist').querySelector('td').textContent = text; };
+
+  let u, matches;
+  try {
+    u = await api.me();
+    matches = await api.history(u.username);
+  } catch (e) {
+    if (e.status === 401) return location.href = 'login.html';
+    if (!u) u = getUser();
+    message(e.message);
+  }
+
+  const rate = u.matches_played ? Math.round(u.wins / u.matches_played * 100) : 0;
+  $('avatar').textContent = u.username[0].toUpperCase();
+  $('name').textContent = u.username; $('badge').innerHTML = rankBadge(u.elo);
+  $('eloLine').textContent = `${u.elo} Elo`;
   const next = RANKS.find(r => r.min > u.elo), cur = rankInfo(u.elo);
-  if (next) { prog.style.width = ((u.elo - cur.min) / (next.min - cur.min) * 100) + '%'; progTxt.textContent = `${next.min - u.elo} Elo to ${next.name}`; }
-  else { prog.style.width = '100%'; progTxt.textContent = 'Highest rank reached'; }
+  if (next) { $('prog').style.width = ((u.elo - cur.min) / (next.min - cur.min) * 100) + '%'; $('progTxt').textContent = `${next.min - u.elo} Elo to ${next.name}`; }
+  else { $('prog').style.width = '100%'; $('progTxt').textContent = 'Highest rank reached'; }
   const card = (l, v) => `<div class="card p-5"><p class="text-xs font-medium uppercase tracking-wider text-slate-500">${l}</p><p class="mt-1 text-2xl font-bold">${v}</p></div>`;
-  stats.innerHTML = card('Elo rating', u.elo) + card('Duels played', total) + card('Wins', u.wins) + card('Win rate', rate + '%');
-  const h = await api.history();
-  hist.innerHTML = h.map(m => `<tr>
-    <td class="td text-slate-500">${m.date}</td><td class="td font-medium">${m.opponent}</td><td class="td">${m.mode}</td>
-    <td class="td font-medium ${m.result === 'win' ? 'text-green-500' : 'text-red-500'}">${m.result === 'win' ? 'Win' : 'Loss'}</td>
-    <td class="td text-right font-mono ${m.delta > 0 ? 'text-green-500' : 'text-red-500'}">${m.delta > 0 ? '+' : ''}${m.delta}</td></tr>`).join('');
+  $('stats').innerHTML = card('Duels played', u.matches_played) + card('Wins', u.wins) + card('Draws', u.draws) + card('Win rate', rate + '%');
+
+  if (!matches) return;
+  if (!matches.length) return message('No matches yet. Find your first opponent!');
+  const results = {
+    win: ['Win', 'text-green-500'], loss: ['Loss', 'text-red-500'], draw: ['Draw', 'text-slate-500'],
+    abandoned: ['Cancelled', 'text-slate-500'], in_progress: ['In progress', 'text-indigo-500'],
+  };
+  $('hist').innerHTML = matches.map(m => {
+    const [label, color] = results[m.result] || [m.result, ''], d = m.elo_change;
+    const date = new Date(m.started_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return `<tr>
+    <td class="td whitespace-nowrap text-slate-500">${date}</td><td class="td font-medium">${m.opponent}</td>
+    <td class="td">${(MODES[m.game_mode] || { name: m.game_mode }).name}<span class="block text-xs text-slate-500">${m.problem_title}</span></td>
+    <td class="td font-medium ${color}">${label}</td>
+    <td class="td text-right font-mono ${d > 0 ? 'text-green-500' : d < 0 ? 'text-red-500' : 'text-slate-500'}">${d === null ? '–' : (d > 0 ? '+' : '') + d}</td></tr>`;
+  }).join('');
 })();
 </script>
 </body></html>

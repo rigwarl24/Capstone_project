@@ -32,13 +32,13 @@ tailwind.config = { darkMode: "class", theme: { extend: { fontFamily: {
     <p class="mt-1 text-sm text-slate-500">Start at 1000 Elo and prove your skill.</p>
     <form id="f" class="mt-6 space-y-4">
       <div><label for="username" class="mb-1.5 block text-sm font-medium">Username</label>
-        <input id="username" required minlength="3" maxlength="20" autocomplete="username" class="field"></div>
+        <input id="username" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_]+" title="Letters, numbers and _ only" autocomplete="username" class="field"></div>
       <div><label for="email" class="mb-1.5 block text-sm font-medium">Email</label>
         <input id="email" type="email" required autocomplete="email" class="field"></div>
       <div><label for="password" class="mb-1.5 block text-sm font-medium">Password</label>
         <input id="password" type="password" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters" class="field"></div>
-      <div><label for="confirm" class="mb-1.5 block text-sm font-medium">Confirm password</label>
-        <input id="confirm" type="password" required autocomplete="new-password" class="field"></div>
+      <div><label for="password2" class="mb-1.5 block text-sm font-medium">Confirm password</label>
+        <input id="password2" type="password" required autocomplete="new-password" class="field"></div>
       <p id="err" role="alert" class="min-h-[1.25rem] text-sm text-red-500"></p>
       <button class="btn-primary w-full">Create account</button>
     </form>
@@ -46,11 +46,15 @@ tailwind.config = { darkMode: "class", theme: { extend: { fontFamily: {
   <p class="mt-6 text-center text-sm text-slate-500">Already registered? <a class="font-medium text-indigo-500 hover:underline" href="login.html">Log in</a></p>
 </main>
 <script>
+const field = id => document.getElementById(id).value;
 document.getElementById('f').onsubmit = async e => {
   e.preventDefault();
-  if (password.value !== confirm.value) return err.textContent = 'Passwords do not match.';
-  try { await api.register(username.value.trim(), email.value.trim(), password.value); location.href = 'profile.html'; }
-  catch (x) { err.textContent = x.message; }
+  const err = document.getElementById('err'), button = e.target.querySelector('button');
+  err.textContent = '';
+  if (field('password') !== field('password2')) return err.textContent = 'Passwords do not match.';
+  button.disabled = true;
+  try { await api.register(field('username').trim(), field('email').trim(), field('password')); location.href = 'profile.html'; }
+  catch (x) { err.textContent = x.message; button.disabled = false; }
 };
 </script>
 </body></html>

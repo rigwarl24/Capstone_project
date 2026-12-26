@@ -44,8 +44,12 @@ tailwind.config = { darkMode: "class", theme: { extend: { fontFamily: {
 <script>
 document.getElementById('f').onsubmit = async e => {
   e.preventDefault();
-  try { await api.login(username.value.trim(), password.value); location.href = 'profile.html'; }
-  catch (x) { err.textContent = x.message; }
+  const field = id => document.getElementById(id).value;
+  const err = document.getElementById('err'), button = e.target.querySelector('button');
+  err.textContent = '';
+  button.disabled = true;
+  try { await api.login(field('username').trim(), field('password')); location.href = 'profile.html'; }
+  catch (x) { err.textContent = x.message; button.disabled = false; }
 };
 </script>
 </body></html>
