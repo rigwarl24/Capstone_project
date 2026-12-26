@@ -18,7 +18,7 @@ from test_disconnect import (
 )
 
 RECONNECT_TIMEOUT = 3
-MATCH_END_TIMEOUT = 30
+MATCH_END_PADDING = 10
 
 
 async def run_test() -> bool:
@@ -117,7 +117,7 @@ async def run_test() -> bool:
         end_message = await wait_for_type(
             jeremie_queue,
             "match_end",
-            MATCH_END_TIMEOUT,
+            match_starts[0]["data"]["duration_seconds"] + MATCH_END_PADDING,
         )
         end_data = end_message.get("data", {})
         if end_data.get("reason") == "opponent_disconnected":
@@ -157,7 +157,7 @@ def main() -> int:
         print(f"FAIL: {type(error).__name__}: {error}")
         return 1
     if passed:
-        print("PASS: reconnexion dans le délai de grâce et match poursuivi jusqu'à sa fin.")
+        print("PASS: reconnected within the grace period and the match went on to its end.")
         return 0
     print("FAIL")
     return 1

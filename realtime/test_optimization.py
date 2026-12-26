@@ -191,7 +191,7 @@ async def run_two_accepted_case(
             "type": "submit",
             "data": {"code": make_accepted_code(*metrics_by_player[first_player])},
         }))
-        print(f"-> {first_player}: submit accepted ({label}, première solution)")
+        print(f"-> {first_player}: submit accepted ({label}, first solution)")
         _, first_result = await wait_for_type(
             queues[first_player], "submit_result", 10)
         check_submit_result(first_result, match_id)
@@ -326,7 +326,7 @@ async def run_best_submission_case(tokens: dict[str, str]):
             check_match_end(message, match_id, "solved", jeremie, metric_payload)
             end_times[username] = received_at
         await check_no_ticks_after_end(events, end_times)
-        print("PASS: meilleure soumission acceptée conservée par joueur")
+        print("PASS: best accepted submission is kept for each player")
     finally:
         await close_match(sockets, readers)
 
@@ -355,14 +355,14 @@ async def run_test() -> bool:
         first_metrics=(12, 700),
         second_metrics=(12, 450),
         expected_winner=PLAYERS[1][0],
-        label="égalité runtime, meilleure mémoire",
+        label="equal runtime, better memory",
     )
     await run_two_accepted_case(
         tokens,
         first_metrics=(12, 450),
         second_metrics=(12, 450),
         expected_winner=PLAYERS[0][0],
-        label="égalité runtime et mémoire, première solution acceptée",
+        label="equal runtime and memory, first accepted solution",
     )
     await run_best_submission_case(tokens)
     await run_single_accepted_timeout_case(tokens)
@@ -377,8 +377,8 @@ def main() -> int:
         return 1
     if passed:
         print(
-            "PASS: Optimization Battle; runtime, mémoire, timeout avec un seul "
-            "joueur accepté et arrêt des ticks vérifiés."
+            "PASS: Optimization Battle; runtime, memory, timeout with only one "
+            "accepted player and end of ticks checked."
         )
         return 0
     print("FAIL")

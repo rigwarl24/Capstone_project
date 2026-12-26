@@ -168,8 +168,8 @@ def main() -> int:
         return 1
     if passed:
         print(
-            "PASS: forfeit accepté pendant le compte à rebours avec Jeremie gagnant; "
-            "aucun démarrage, tick ou match_end en double."
+            "PASS: forfeit accepted during the countdown, Jeremie wins; "
+            "no match_start, tick or duplicate match_end."
         )
         return 0
     print("FAIL")

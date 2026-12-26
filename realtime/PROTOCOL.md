@@ -1,241 +1,168 @@
-# Protocole du moteur temps réel
+# Real-time engine protocol
 
-Ce document décrit le comportement actuellement implémenté dans `realtime/`.
-Les messages sont des objets JSON contenant toujours `type` et `data`.
+This document describes what is currently implemented in `realtime/`.
+Every message is a JSON object with `type` and `data`:
 
-## Connexion et authentification
+```json
+{"type": "...", "data": {}}
+```
 
-1. Obtenir un jeton auprès de l’API sur le port `8000` :
+## Connection
+
+1. Get a token from the API (port `8000`):
 
    ```http
    POST http://127.0.0.1:8000/api/auth/login
    Content-Type: application/x-www-form-urlencoded
 
-   username=<nom_utilisateur>&password=<mot_de_passe>
+   username=<username>&password=<password>
    ```
 
-   La réponse de connexion doit contenir `access_token`.
-2. Ouvrir le WebSocket en passant ce jeton dans la query string :
+2. Open the WebSocket with the `access_token` from the response:
 
    ```text
    ws://127.0.0.1:8002/ws?token=<access_token>
    ```
 
-   Le navigateur ne fournit pas d’en-tête d’autorisation dans le flux utilisé
-   ici; le moteur valide le jeton auprès de l’API.
-3. En cas d’échec de validation, le serveur envoie
-   `{"type":"error","data":{"reason":"authentication failed"}}`, puis ferme
-   la connexion avec le code `4401`.
+   A browser cannot set headers on a WebSocket, so the token is in the URL. The
+   engine checks it with the API.
 
-`4401` est le seul code de fermeture explicitement défini par le moteur.
-Lorsqu’une nouvelle connexion du même joueur remplace l’ancienne, le manager
-ferme l’ancienne connexion sans préciser de code applicatif. Les fermetures
-réseau ou initiées par le client ne sont pas associées à un autre code fixe
-dans ce code.
+Close codes used by the engine:
 
-## Format général
+| Code | Meaning |
+|---|---|
+| `4401` | The token is wrong or expired. `error` with `authentication failed` is sent first. |
+| `4409` | The same player opened a new connection (another tab), which replaced this one. |
 
-Tous les messages applicatifs ont la forme :
+## Messages from the client
 
-```json
-{"type":"...", "data":{}}
-```
+| `type` | `data` | Answer or error |
+|---|---|---|
+| `find_match` | `{"game_mode": string}`: `speed_duel` (default), `bug_hunt` or `optimization` | `queued`, then `match_found`. Errors: `already in match`, `unknown game_mode`, `already in queue`. |
+| `cancel_queue` | `{}` | `queue_cancelled`, even if the player was not in the queue. |
+| `code_pulse` | `{"chars": int}` from 0 to 100000 | Relayed to the opponent as `opponent_progress`, at most once every 0.5 s; faster ones are ignored. Ignored without a match. Error: `invalid chars`. |
+| `run_tests` | `{"code": string}` | Private `run_result`. Runs the visible tests only and never ends the match. Same errors as `submit`. |
+| `submit` | `{"code": string}`, 1 to 50000 characters, not only spaces | Private `submit_result` for all tests. Errors: `not in match`, `invalid code`, `match not running`, `too many submissions`. |
+| `forfeit` | `{}` | `match_end` with `reason: "forfeit"`; the opponent wins. Also works during the countdown. Error: `not in match`. |
 
-Le client doit envoyer des objets JSON. Un JSON mal formé produit un message
-`error` avec `reason: "invalid JSON"`. Un message qui n’est pas un objet JSON
-est ignoré.
+`run_tests` and `submit` share one limit: one run at a time and at least 2
+seconds between two runs.
 
-## Messages envoyés par le client
+A malformed JSON gives `error` with `invalid JSON`; an unknown type gives
+`unhandled: <type>`; JSON that is not an object is ignored.
 
-| `type` | Format de `data` | Exemple | Réponses ou erreurs |
-|---|---|---|---|
-| `find_match` | `{"game_mode": "<mode>"}`. `game_mode` est facultatif; défaut : `speed_duel`. Valeurs acceptées : `speed_duel`, `bug_hunt`, `optimization`. | `{"type":"find_match","data":{"game_mode":"speed_duel"}}` | Répond `queued`, puis `match_found` si une paire est créée. `error` avec `already in match`, `unknown game_mode` ou `already in queue` selon le cas. |
-| `cancel_queue` | Aucune donnée utilisée; envoyer `{}`. | `{"type":"cancel_queue","data":{}}` | Répond `queue_cancelled`, y compris si le joueur n’était pas dans la file. |
-| `code_pulse` | `{"chars": <entier entre 0 et 100000 inclus>}`. Les booléens ne sont pas considérés comme des entiers valides. | `{"type":"code_pulse","data":{"chars":42}}` | Si le joueur n’a pas de salle, le message est ignoré silencieusement. Sinon, `error` avec `invalid chars` si `chars` est invalide. Les pulses trop rapprochés sont ignorés sans erreur. |
-| `submit` | `{"code": "<texte non vide de 1 à 50000 caractères>"}`. Les chaînes uniquement composées d’espaces sont rejetées. | `{"type":"submit","data":{"code":"def two_sum(nums, target):\n    return [0, 1]"}}` | `error` avec `not in match`, `invalid code`, `match not running` ou `too many submissions`. Une soumission valide déclenche un `submit_result` privé. |
-| `forfeit` | Aucune donnée utilisée; envoyer `{}`. | `{"type":"forfeit","data":{}}` | `error` avec `not in match` si le joueur n’a pas de salle. Un abandon est accepté pendant le compte à rebours comme pendant le match : celui qui abandonne perd, son adversaire gagne et le match se termine avec `reason: "forfeit"`. Après la fin, l’abandon ne fait rien. |
-| `test_result` | Non prévu. | — | Le résultat des tests est déjà renvoyé par la soumission, dans le message `submit_result`. |
+## Messages from the server
 
-Pour les autres types non gérés, le serveur répond également
-`error` avec `reason: "unhandled: <type>"`.
+| `type` | `data` | When |
+|---|---|---|
+| `connected` | `{"username", "elo", "rank_tier", "in_match": bool}` | After the token is accepted. If `in_match` is true, `reconnected` follows. |
+| `queued` | `{"game_mode", "queue_size"}` | The player joined the queue. |
+| `queue_cancelled` | `{}` | After `cancel_queue`. |
+| `match_found` | `{"match_id", "game_mode", "duration_seconds", "opponent": {"username", "elo"}, "problem"}` | Sent to both paired players. |
+| `countdown` | `{"match_id", "seconds"}` | Every second before the start: 3, 2, 1. |
+| `match_start` | `{"match_id", "duration_seconds"}` | The match timer starts. |
+| `tick` | `{"match_id", "remaining"}` | About once per second; `remaining` is rounded up. |
+| `opponent_progress` | `{"match_id", "chars"}` | The opponent is typing. The code itself is never sent. |
+| `run_result` | see below | Private answer to `run_tests`. |
+| `submit_result` | see below | Private answer to `submit`. |
+| `opponent_result` | `{"match_id", "passed", "total"}` | The opponent submitted a solution. |
+| `opponent_connection_lost` | `{"match_id", "seconds"}` | The opponent disconnected and has `seconds` to come back. |
+| `opponent_reconnected` | `{"match_id"}` | The opponent came back in time. |
+| `reconnected` | `{"match_id", "game_mode", "started": bool, "remaining", "opponent": {"username", "elo"}, "problem"}` | Sent to the player who came back, with everything needed to draw the arena again. |
+| `match_end` | `{"match_id", "reason", "winner"?, "optimization_results"?}` | The match is over. |
+| `rating_update` | `{"match_id", "elo_before", "elo_change", "elo"}` | After `match_end`, once the API has saved the result. Not sent if the match has no rating change or could not be saved. |
+| `error` | `{"reason"}` | See the client messages; also `match creation failed: <API detail>`. |
 
-## Messages envoyés par le serveur
+### `problem`
 
-| `type` | Format exact de `data` | Exemple | Quand il est envoyé |
-|---|---|---|---|
-| `connected` | `{"username": string, "elo": int, "rank_tier": string}` | `{"type":"connected","data":{"username":"Jeremie_Boyoma","elo":1000,"rank_tier":"Bronze"}}` | Après validation du jeton et enregistrement de la connexion. |
-| `queued` | `{"game_mode": string, "queue_size": int}` | `{"type":"queued","data":{"game_mode":"speed_duel","queue_size":1}}` | Après ajout du joueur à la file. |
-| `queue_cancelled` | `{}` | `{"type":"queue_cancelled","data":{}}` | Après réception de `cancel_queue`. |
-| `match_found` | `{"match_id": int, "game_mode": string, "duration_seconds": int, "opponent": {"username": string, "elo": int}, "problem": object}` | Voir l’exemple JSON complet ci-dessous. | Envoyé aux deux joueurs appariés. `problem` est transmis tel quel depuis la réponse de l’API des problèmes; l’exemple ci-dessous reprend les sous-champs observés dans les sorties de test, mais le moteur temps réel ne définit pas leur schéma. |
-| `countdown` | `{"match_id": int, "seconds": int}` | `{"type":"countdown","data":{"match_id":12,"seconds":3}}` | Une fois par seconde pendant le compte à rebours : `3`, `2`, puis `1`. |
-| `match_start` | `{"match_id": int, "duration_seconds": int}` | `{"type":"match_start","data":{"match_id":12,"duration_seconds":20}}` | Au démarrage du chronomètre, après le compte à rebours. |
-| `tick` | `{"match_id": int, "remaining": int}` | `{"type":"tick","data":{"match_id":12,"remaining":20}}` | Envoyé environ une fois par seconde tant que le match n’est pas terminé. `remaining` est arrondi vers le haut. |
-| `opponent_progress` | `{"match_id": int, "chars": int}` | `{"type":"opponent_progress","data":{"match_id":12,"chars":42}}` | Envoyé uniquement à l’adversaire quand un `code_pulse` valide est relayé pendant le match. |
-| `opponent_connection_lost` | `{"match_id": int, "seconds": int}` | `{"type":"opponent_connection_lost","data":{"match_id":12,"seconds":10}}` | Envoyé à l’adversaire lors d’une déconnexion; `seconds` indique le délai de grâce restant pour que le joueur revienne. |
-| `opponent_reconnected` | `{"match_id": int}` | `{"type":"opponent_reconnected","data":{"match_id":12}}` | Envoyé à l’adversaire lorsque le joueur revient avant la fin du délai de grâce. |
-| `reconnected` | `{"match_id": int, "remaining": int}` | `{"type":"reconnected","data":{"match_id":12,"remaining":8}}` | Envoyé au joueur qui revient, avec le temps restant courant (arrondi vers le haut). |
-| `submit_result` | `{"match_id": int, "verdict": string, "passed": int, "total": int, "message": string}` | `{"type":"submit_result","data":{"match_id":12,"verdict":"wrong_answer","passed":0,"total":2,"message":"Wrong answer"}}` | Envoyé uniquement au joueur qui a soumis, après réponse du juge. Verdicts prévus : `accepted`, `wrong_answer`, `compile_error`, `runtime_error`, `time_limit_exceeded`, `memory_limit_exceeded`, `output_limit_exceeded`, `internal_error`. Si le juge est indisponible : `internal_error`, `passed: 0`, `total: 0`, `message: "judge unavailable"`. |
-| `opponent_result` | `{"match_id": int, "passed": int, "total": int}` | `{"type":"opponent_result","data":{"match_id":12,"passed":1,"total":2}}` | Envoyé à l’adversaire après une soumission jugée, sans le code. |
-| `match_end` | `{"match_id": int, "reason": string, "winner"?: string, "optimization_results"?: {"<username>": {"runtime_ms": number|null, "memory_kb": number|null}}}` | En mode standard : `{"type":"match_end","data":{"match_id":12,"reason":"solved","winner":"Jeremie_Boyoma"}}`. En optimization : `{"type":"match_end","data":{"match_id":12,"reason":"solved","winner":"Louu_Mutumbi","optimization_results":{"Jeremie_Boyoma":{"runtime_ms":25,"memory_kb":300},"Louu_Mutumbi":{"runtime_ms":12,"memory_kb":700}}}}` | Envoyé aux deux joueurs quand le match se termine. En mode `optimization`, `optimization_results` contient une entrée par joueur; les métriques sont `null` si ce joueur n’a pas eu de soumission acceptée. À expiration, `reason` reste `timeout`; `winner` peut être présent si un seul joueur a une solution acceptée. |
-| `error` | `{"reason": string}` | `{"type":"error","data":{"reason":"invalid code"}}` | Exemples de raisons : `authentication failed`, `invalid JSON`, `already in match`, `unknown game_mode`, `already in queue`, `not in match`, `invalid chars`, `invalid code`, `match not running`, `too many submissions`, `unhandled: <type>` et `match creation failed: <détail API>`. |
+The answer of `GET /api/problems/{id}`: `id`, `slug`, `title`, `description`,
+`difficulty`, `game_mode`, `function_name`, `starter_code`, `time_limit_ms`,
+`memory_limit_mb`, `visible_tests` and `total_tests` (visible and hidden). The
+hidden tests themselves are never sent.
 
-Pour `submit_result`, le moteur n’envoie pas le texte de la réponse brute du
-sandbox. Il utilise des messages génériques par verdict afin de ne pas exposer
-les détails des tests cachés.
-
-Exemple complet de `match_found` avec le problème observé dans les sorties de
-test :
+### `run_result` and `submit_result`
 
 ```json
 {
-  "type": "match_found",
+  "type": "run_result",
   "data": {
     "match_id": 12,
-    "game_mode": "speed_duel",
-    "duration_seconds": 20,
-    "opponent": {
-      "username": "Louu_Mutumbi",
-      "elo": 1000
-    },
-    "problem": {
-      "id": 1,
-      "slug": "two-sum",
-      "title": "Two Sum",
-      "description": "Given a list of integers `nums` and an integer `target`, return the indices of the two numbers that add up to `target`.\n\nExactly one valid pair exists, and you may not use the same element twice. Return the two indices in increasing order.\n\nExample: nums = [2, 7, 11, 15], target = 9  ->  [0, 1]",
-      "difficulty": "Easy",
-      "game_mode": "speed_duel",
-      "function_name": "two_sum",
-      "starter_code": "def two_sum(nums, target):\n    # Write your solution here\n    pass\n",
-      "time_limit_ms": 2000,
-      "memory_limit_mb": 128,
-      "visible_tests": [
-        {
-          "input": [[2, 7, 11, 15], 9],
-          "expected": [0, 1]
-        },
-        {
-          "input": [[3, 2, 4], 6],
-          "expected": [1, 2]
-        }
-      ]
-    }
+    "verdict": "wrong_answer",
+    "passed": 1,
+    "total": 2,
+    "message": "Wrong answer",
+    "error": null,
+    "results": [
+      {"hidden": false, "status": "accepted", "input": [[3, 2, 4], 6], "expected": [1, 2], "output": [1, 2]},
+      {"hidden": false, "status": "wrong_answer", "input": [[2, 7, 11, 15], 9], "expected": [0, 1], "output": null}
+    ]
   }
 }
 ```
 
-Les autres exemples de la table sont des messages reçus ou acceptés par le
-moteur; les valeurs du problème ci-dessus sont un exemple observé, pas une
-garantie que l’API renverra toujours le même problème.
+- `verdict`: `accepted`, `wrong_answer`, `compile_error`, `runtime_error`,
+  `time_limit_exceeded`, `memory_limit_exceeded`, `output_limit_exceeded` or
+  `internal_error`.
+- `error`: details if the code could not be loaded (for example, a syntax error),
+  otherwise `null`.
+- `results`: one entry per test, in order. `status` is a verdict, or `not_run` if
+  the test was not reached. A hidden test has only `hidden` and `status`.
+- If the sandbox does not answer, the verdict is `internal_error` with 0 / 0.
 
-## Raisons de fin et gagnant
+## End of a match
 
-Les raisons émises par le code actuel sont :
-
-| `reason` | Sens | `winner` |
+| `reason` | Meaning | `winner` |
 |---|---|---|
-| `timeout` | Le chronomètre est arrivé à zéro. | Absent en modes standards et si aucun joueur n’a accepté en mode optimization; en optimization, le seul joueur avec une solution acceptée gagne. |
-| `opponent_disconnected` | Un joueur ne s’est pas reconnecté avant la fin du délai de grâce (`grace_period_seconds`, 10 secondes par défaut). Le chronomètre du match continue pendant l’interruption. | L’adversaire du joueur déconnecté. |
-| `forfeit` | Un joueur a abandonné pendant le compte à rebours ou le match. | L’autre joueur. |
-| `solved` | Une soumission a été acceptée avant toute autre fin du match; en mode optimization, les deux joueurs ont soumis une solution acceptée. | Modes standards : premier joueur accepté. Optimization : temps le plus faible, puis mémoire la plus faible, puis première solution acceptée en cas d’égalité parfaite. |
-| `error` | La tâche de salle a rencontré une exception. | Absent. |
+| `solved` | Speed Duel, Bug Hunt: a solution passed all tests. Optimization: both players have an accepted solution. | First accepted player. In Optimization: lower runtime, then lower memory, then the first accepted. |
+| `timeout` | The time is over. | None (draw). In Optimization, the only player with an accepted solution wins. |
+| `forfeit` | A player gave up. | The other player. |
+| `opponent_disconnected` | A player did not come back within the grace period (10 s by default). The match timer does not stop during this time. | The other player. |
+| `error` | Internal error in the room. | None. |
 
-Le client ne doit donc pas supposer que `winner` est toujours présent.
+`winner` can therefore be missing. In Optimization, `optimization_results` gives
+`{"<username>": {"runtime_ms", "memory_kb"}}` for both players, with `null`
+values for a player without an accepted solution. Each player's best accepted
+submission is kept.
 
-## Déroulement d’un duel
+## Settings
 
-1. **Connexion** : obtenir `access_token`, puis ouvrir le WebSocket. Attendre
-   `connected`; si une erreur d’authentification survient, traiter `error` et la
-   fermeture `4401`.
-2. **Recherche** : envoyer `find_match` avec un mode accepté. Attendre `queued`.
-   Si une erreur arrive, afficher son `reason` et ne pas supposer qu’un match
-   existe.
-3. **Appariement** : attendre `match_found`. Conserver `match_id`, `problem`,
-   `game_mode` et `duration_seconds` pour l’interface du duel.
-4. **Compte à rebours** : afficher les messages `countdown` (3, 2, 1).
-5. **Début du match** : à `match_start`, démarrer l’interface et le chronomètre
-   local si nécessaire. Les `tick` du serveur font autorité pour le temps
-   restant.
-6. **Progression** : pendant le match, le client peut envoyer des `code_pulse`
-   avec le nombre de caractères courant. L’adversaire reçoit seulement
-   `opponent_progress`, jamais le code.
-7. **Soumission** : envoyer `submit` avec le code complet. La requête est traitée
-   en tâche asynchrone; continuer à lire le WebSocket. Le soumetteur reçoit
-   `submit_result`. Dans les modes standards, le premier verdict `accepted`
-   termine le match avec `reason: "solved"`. En mode `optimization`, le client
-   doit attendre les deux solutions acceptées ou la fin du chronomètre; le
-   résultat comparatif est fourni dans `match_end.optimization_results`.
-8. **Autres fins possibles** : `forfeit`, déconnexion de l’adversaire, timeout
-   ou erreur de la salle peuvent aussi produire `match_end`.
-9. **Fin** : à `match_end`, arrêter l’interface du match et ne plus envoyer de
-   progression ou de soumission pour cette salle.
+- Match duration: `MATCH_DURATION_SECONDS` in `.env`, 300 (5 minutes) by default.
+- Matchmaking: same mode only. The Elo window starts at 100, grows by 25 per
+  second of waiting and stops at 800.
 
-## Règles et limites
+## Run and test locally
 
-- Le serveur ne relaie jamais le code d’un joueur à l’adversaire; `code_pulse`
-  ne contient que `chars`.
-- Les tests cachés et leur détail ne sont pas transmis aux clients. L’objet
-  `problem` est obtenu via l’API des problèmes, décrite dans le code client
-  comme ne contenant que les tests visibles.
-- `code_pulse` : au plus un relais par joueur toutes les `0,5` seconde. Les
-  pulses trop rapides sont ignorés silencieusement.
-- `submit` : une soumission en cours maximum par joueur et une nouvelle
-  soumission au plus toutes les `2` secondes. Une tentative trop rapide produit
-  `error` avec `reason: "too many submissions"`.
-- `submit` accepte au maximum `50000` caractères et rejette le texte vide ou
-  composé uniquement d’espaces.
-- Les valeurs acceptées pour `code_pulse.chars` vont de `0` à `100000` inclus.
-- Le compte à rebours dure `3` secondes. La durée du match par défaut est
-  `MATCH_DURATION_SECONDS=20`; une valeur configurée dans l’environnement peut
-  la remplacer.
-- Modes actuellement acceptés : `speed_duel`, `bug_hunt`, `optimization`.
-- En mode `optimization`, une solution acceptée est enregistrée avec
-  `runtime_ms` et `memory_kb` fournis par le sandbox. Une meilleure soumission
-  acceptée remplace la précédente pour ce joueur. Le match se termine dès que
-  les deux joueurs ont une solution acceptée, ou à l’expiration du chronomètre.
-  Le runtime le plus faible gagne, puis la mémoire la plus faible; en cas
-  d’égalité parfaite, la première solution acceptée gagne. À l’expiration, un
-  unique joueur ayant une solution acceptée gagne avec `reason: "timeout"`; si
-  aucun n’a de solution acceptée, il n’y a pas de `winner`.
-- Le matchmaking apparie uniquement des joueurs du même mode. La fenêtre Elo
-  commence à 100 points, augmente de 25 points par seconde d’attente et est
-  plafonnée à 800 points.
+From `realtime/`, with the API already running on port `8000`:
 
-## Lancement et tests locaux
+```powershell
+python -m uvicorn main:app --host 127.0.0.1 --port 8002
+```
 
-Les commandes ci-dessous sont à lancer depuis `realtime/`, dans des terminaux
-distincts. L’API backend sur le port `8000` doit être lancée séparément.
+`test_client.html` is a simple page for sending messages by hand.
 
-1. Lancer le faux sandbox local sur le port `8001` :
+Automated tests need the API and the engine. They use two accounts whose
+passwords are given in the environment (never save them in a file of the
+repository):
 
-   ```powershell
-   python -m uvicorn fake_sandbox:app --host 127.0.0.1 --port 8001
-   ```
+```powershell
+$env:REALTIME_TEST_JEREMIE_PASSWORD = "<test-password>"
+$env:REALTIME_TEST_LOUU_PASSWORD = "<test-password>"
+python test_disconnect.py
+python test_forfeit.py
+python test_pulse.py
+python test_reconnect.py
+python test_submit.py
+python test_tle.py
+```
 
-   Ce faux service vérifie `X-Internal-Key` et ne lance pas le code soumis.
-2. Lancer le moteur sur le port `8002` :
+`test_submit.py` and `test_tle.py` need the real sandbox on port `8001`.
+`test_optimization.py` needs the fake one instead, because it chooses the
+runtime and memory values itself:
 
-   ```powershell
-   python -m uvicorn main:app --host 127.0.0.1 --port 8002
-   ```
+```powershell
+python -m uvicorn fake_sandbox:app --host 127.0.0.1 --port 8001
+```
 
-3. Ouvrir `test_client.html` dans un navigateur, coller un jeton obtenu auprès
-   de l’API, puis connecter le WebSocket. Les boutons permettent de rechercher
-   un match, simuler une progression, soumettre du code, abandonner ou se
-   déconnecter.
-4. Pour les tests automatisés, fournir les mots de passe dans l’environnement,
-   sans les enregistrer dans ce fichier :
-
-   ```powershell
-   $env:REALTIME_TEST_JEREMIE_PASSWORD = "<mot-de-passe-de-test>"
-   $env:REALTIME_TEST_LOUU_PASSWORD = "<mot-de-passe-de-test>"
-   python test_disconnect.py
-   python test_forfeit.py
-   python test_pulse.py
-   python test_submit.py
-   python test_optimization.py
-   ```
-
-   `test_submit.py` et `test_optimization.py` ont besoin du faux sandbox actif
-   sur le port `8001`. Tous les tests ont besoin du moteur et de l’API actifs sur
-   leurs ports habituels. Le test d’optimisation attend la durée réelle du match
-   dans son scénario avec une seule solution acceptée.
+`test_reconnect.py` and `test_optimization.py` wait until the match time is
+over. To make them faster, start the engine with
+`$env:MATCH_DURATION_SECONDS = "20"`.

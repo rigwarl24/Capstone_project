@@ -32,7 +32,7 @@ async def _request(method: str, url: str, **kwargs):
 
 
 async def get_me(token: str) -> dict:
-    """Vérifie le JWT et renvoie le profil (id, username, elo_rating, ...)."""
+    """Check the JWT and return the profile (id, username, elo_rating, ...)."""
     return await _request(
         "GET", f"{settings.backend_url}/api/auth/me",
         headers={"Authorization": f"Bearer {token}"},
@@ -49,13 +49,13 @@ async def create_match(player1: str, player2: str, game_mode: str) -> dict:
 
 
 async def get_problem(problem_id: int) -> dict:
-    """Problème avec uniquement les tests visibles (sûr à envoyer aux joueurs)."""
+    """Problem with the visible tests only (safe to send to players)."""
     return await _request("GET", f"{settings.backend_url}/api/problems/{problem_id}")
 
 
 async def finish_match(match_id: int, winner_username: str | None = None,
                        abandoned: bool = False) -> dict:
-    """Dit à l'API que le match est terminé (sinon il reste in_progress)."""
+    """Tell the API that the match is over (otherwise it stays in_progress)."""
     return await _request(
         "POST", f"{settings.backend_url}/api/matches/{match_id}/finish",
         headers=_internal_headers(),

@@ -3,6 +3,9 @@ from dataclasses import dataclass
 from fastapi import WebSocket
 
 
+CLOSE_REPLACED = 4409  # the player opened the arena in another tab
+
+
 @dataclass
 class Player:
     user_id: int
@@ -18,14 +21,14 @@ class ConnectionManager:
     async def register(self, player: Player):
         old = self.active.get(player.username)
         self.active[player.username] = player
-        if old is not None:               # même joueur, nouvel onglet
+        if old is not None:               # same player, new tab
             try:
-                await old.ws.close()
+                await old.ws.close(code=CLOSE_REPLACED)
             except RuntimeError:
                 pass
 
     def disconnect(self, player: Player) -> bool:
-        """True si c'était bien la connexion courante du joueur."""
+        """True if this was the current connection of the player."""
         if self.active.get(player.username) is player:
             del self.active[player.username]
             return True
@@ -41,7 +44,7 @@ class ConnectionManager:
         try:
             await player.ws.send_json(message)
         except Exception:
-            pass  # connexion déjà morte : le handler de déconnexion s'en occupe
+            pass  # dead connection: the disconnect handler takes care of it
 
 
 manager = ConnectionManager()

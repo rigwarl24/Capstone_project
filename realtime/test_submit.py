@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx
@@ -19,6 +20,18 @@ PLAYERS = (
 MATCH_START_TIMEOUT = 30
 SUBMIT_TIMEOUT = 20
 POST_END_QUIET_PERIOD = 1.2
+PROBLEMS_FILE = Path(__file__).resolve().parent.parent / "backend" / "database" / "problems.json"
+
+
+def find_problem(events: list) -> dict:
+    """The match gets a random problem: return its full data from problems.json."""
+    slug = next(
+        message["data"]["problem"]["slug"]
+        for _, _, message in events
+        if message.get("type") == "match_found"
+    )
+    problems = json.loads(PROBLEMS_FILE.read_text(encoding="utf-8"))
+    return next(problem for problem in problems if problem["slug"] == slug)
 
 
 async def login(client: httpx.AsyncClient, username: str, password: str) -> str:
@@ -134,10 +147,11 @@ async def run_test() -> bool:
         if match_starts[1][1].get("data", {}).get("match_id") != match_id:
             raise AssertionError("Players received different match_id values")
 
+        problem = find_problem(events)
         jeremie = PLAYERS[0][0]
         louu = PLAYERS[1][0]
         await sockets[louu].send(json.dumps({
-            "type": "submit", "data": {"code": "def two_sum(nums, target):\n    return []"},
+            "type": "submit", "data": {"code": problem["starter_code"]},
         }))
         print(f"-> {louu}: submit (wrong answer)")
         _, wrong_result = await wait_for_type(
@@ -153,7 +167,7 @@ async def run_test() -> bool:
 
         await sockets[jeremie].send(json.dumps({
             "type": "submit",
-            "data": {"code": "def two_sum(nums, target):\n    seen = {}\n    for i, n in enumerate(nums):\n        if target - n in seen:\n            return [seen[target - n], i]\n        seen[n] = i"},
+            "data": {"code": problem["reference_solution"]},
         }))
         print(f"-> {jeremie}: submit (accepted)")
         _, accepted_result = await wait_for_type(
@@ -209,8 +223,8 @@ def main() -> int:
         return 1
     if passed:
         print(
-            "PASS: mauvais résultat privé, soumission acceptée gagnante, "
-            "aucun tick après match_end."
+            "PASS: wrong result is private, accepted submission wins, "
+            "no tick after match_end."
         )
         return 0
     print("FAIL")

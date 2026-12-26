@@ -6,7 +6,7 @@ class Settings(BaseSettings):
     internal_api_key: str
     backend_url: str = "http://127.0.0.1:8000"
     sandbox_url: str = "http://127.0.0.1:8001"
-    match_duration_seconds: int = 20
+    match_duration_seconds: int = 300
     grace_period_seconds: int = 10
 
     model_config = SettingsConfigDict(

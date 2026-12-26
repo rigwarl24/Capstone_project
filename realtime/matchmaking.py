@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 
 log = logging.getLogger("coderace.matchmaking")
 
-BASE_WINDOW = 100      # écart Elo toléré au départ
-WINDOW_GROWTH = 25     # +25 Elo toléré par seconde d'attente
+BASE_WINDOW = 100      # allowed Elo difference at the start
+WINDOW_GROWTH = 25     # +25 Elo for every second of waiting
 MAX_WINDOW = 800
 TICK_SECONDS = 1.0
 
@@ -25,7 +25,7 @@ class QueueEntry:
 class Matchmaker:
     def __init__(self, on_pair):
         self.queue: dict[str, QueueEntry] = {}
-        self.on_pair = on_pair            # async fonction(a, b) appelée pour chaque paire
+        self.on_pair = on_pair            # async function(a, b) called for every pair
         self._lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
 
@@ -50,7 +50,7 @@ class Matchmaker:
     def _find_pairs(self, now: float) -> list[tuple[QueueEntry, QueueEntry]]:
         pairs, used = [], set()
         waiting = sorted(self.queue.values(), key=lambda e: e.joined_at)
-        for a in waiting:                  # le plus ancien est servi en premier
+        for a in waiting:                  # the player who waited longest goes first
             if a.username in used:
                 continue
             best, best_diff = None, None

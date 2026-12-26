@@ -177,8 +177,8 @@ def main() -> int:
         return 1
     if passed:
         print(
-            "PASS: opponent_disconnected après le délai de grâce avec le joueur "
-            "connecté gagnant; aucune fin de match ni aucun tick en double."
+            "PASS: opponent_disconnected after the grace period, the connected "
+            "player wins; no duplicate match_end or tick."
         )
         return 0
     print("FAIL")

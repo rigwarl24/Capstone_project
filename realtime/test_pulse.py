@@ -153,6 +153,10 @@ async def run_test() -> bool:
             ensure_no_progress(queues[username], username, POST_BURST_QUIET_PERIOD)
             for username, _ in PLAYERS
         ))
+        # Finish the match, otherwise it would block the next test
+        await sockets[PLAYERS[0][0]].send(json.dumps({"type": "forfeit", "data": {}}))
+        await wait_for_type(queues[PLAYERS[0][0]], "match_end", 5)
+        await asyncio.sleep(1)
         return True
     finally:
         for websocket in sockets.values():
@@ -172,8 +176,8 @@ def main() -> int:
         return 1
     if passed:
         print(
-            "PASS: opponent_progress transmis uniquement à l'adversaire; "
-            "la rafale de 3 pulses est limitée à un relais."
+            "PASS: opponent_progress is sent only to the opponent; "
+            "a burst of 3 pulses is limited to one relay."
         )
         return 0
     print("FAIL")

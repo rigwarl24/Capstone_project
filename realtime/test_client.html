@@ -1,27 +1,28 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Test CodeRace Realtime</title>
 </head>
 <body>
   <h3>Test CodeRace Realtime</h3>
-  <p>Colle ici la réponse du login (ou juste le access_token) :</p>
+  <p>Paste the login response here (or just the access_token):</p>
   <textarea id="token" rows="5" cols="90"></textarea><br><br>
-  <label for="code">Code à soumettre</label><br>
+  <label for="code">Code to submit</label><br>
   <textarea id="code" rows="12" cols="90"></textarea><br>
-  <button onclick="send('submit', {code: document.getElementById('code').value})">Soumettre</button>
+  <button onclick="send('submit', {code: document.getElementById('code').value})">Submit</button>
+  <button onclick="send('run_tests', {code: document.getElementById('code').value})">Run Tests</button>
   <select id="mode">
     <option>speed_duel</option>
     <option>bug_hunt</option>
     <option>optimization</option>
   </select>
-  <button onclick="connect()">1. Connecter</button>
+  <button onclick="connect()">1. Connect</button>
   <button onclick="send('find_match', {game_mode: document.getElementById('mode').value})">2. Find Match</button>
-  <button onclick="send('cancel_queue')">Annuler</button>
-  <button onclick="send('forfeit')">Abandonner</button>
-  <button onclick="simulateTyping()">Simuler frappe</button>
-  <button onclick="disconnect()">Déconnecter</button>
+  <button onclick="send('cancel_queue')">Cancel search</button>
+  <button onclick="send('forfeit')">Forfeit</button>
+  <button onclick="simulateTyping()">Simulate typing</button>
+  <button onclick="disconnect()">Disconnect</button>
   <pre id="log" style="background:#111;color:#0f0;padding:10px;height:340px;overflow:auto"></pre>
 
   <script>
@@ -43,9 +44,9 @@
 
     function connect() {
       ws = new WebSocket("ws://127.0.0.1:8002/ws?token=" + encodeURIComponent(getToken()));
-      ws.onopen = () => log("✅ connecté au serveur");
+      ws.onopen = () => log("✅ connected to the server");
       ws.onmessage = (e) => log("<- " + e.data.slice(0, 500));
-      ws.onclose = (e) => log("❌ fermé (code " + e.code + ")");
+      ws.onclose = (e) => log("❌ closed (code " + e.code + ")");
     }
 
     function send(type, data = {}) {
@@ -61,11 +62,11 @@
 
     function disconnect() {
       if (!ws || ws.readyState === WebSocket.CLOSED) {
-        log("aucune connexion WebSocket active");
+        log("no active WebSocket connection");
         return;
       }
       ws.close();
-      log("déconnecté volontairement");
+      log("disconnected on purpose");
     }
   </script>
 </body>
