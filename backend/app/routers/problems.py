@@ -39,7 +39,7 @@ def get_problem(problem_id: int, db: DbConnection):
     """Problem as shown to players. Hidden tests are NOT included."""
     problem, tests = load_problem(db, problem_id)
     visible = [{"input": t["input"], "expected": t["expected"]} for t in tests if not t["hidden"]]
-    return {**problem, "visible_tests": visible}
+    return {**problem, "total_tests": len(tests), "visible_tests": visible}
 
 
 @router.get("/{problem_id}/all-tests", response_model=ProblemWithTests,
@@ -48,4 +48,4 @@ def get_problem_with_all_tests(problem_id: int, db: DbConnection):
     """Internal: problem with visible AND hidden tests (needs the X-Internal-Key header)."""
     problem, tests = load_problem(db, problem_id)
     visible = [{"input": t["input"], "expected": t["expected"]} for t in tests if not t["hidden"]]
-    return {**problem, "visible_tests": visible, "all_tests": tests}
+    return {**problem, "total_tests": len(tests), "visible_tests": visible, "all_tests": tests}
