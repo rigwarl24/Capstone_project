@@ -1,4 +1,4 @@
-"""Faux sandbox réservé aux tests locaux; n'exécute jamais le code soumis."""
+"""Fake sandbox for local tests only; it never runs the submitted code."""
 
 import hmac
 import re

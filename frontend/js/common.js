@@ -1,7 +1,6 @@
-// ===== Config: set USE_MOCK to false once the backend (Member 2) is ready =====
-const USE_MOCK = true;
-const API_URL = 'http://localhost:8000';
-const USE_REAL_AUTH = true;
+// ===== Config =====
+// The API runs on the same computer as the website, on port 8000.
+const API_URL = `${location.protocol}//${location.hostname || 'localhost'}:8000`;
 
 // ===== Ranks =====
 const RANKS = [
@@ -14,7 +13,49 @@ const rankInfo = e => [...RANKS].reverse().find(r => e >= r.min);
 const rankOf = e => rankInfo(e).name;
 const rankBadge = e => { const r = rankInfo(e); return `<span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${r.cls}">${r.name}</span>`; };
 
-const getUser = () => JSON.parse(localStorage.getItem('cr_user') || 'null');
+// ===== Session =====
+// Only a user with a token is logged in.
+const getUser = () => localStorage.getItem('cr_token') ? JSON.parse(localStorage.getItem('cr_user') || 'null') : null;
+function saveUser(account) {
+  const user = { ...account, elo: account.elo_rating };
+  localStorage.setItem('cr_user', JSON.stringify(user));
+  return user;
+}
+function clearSession() {
+  localStorage.removeItem('cr_user');
+  localStorage.removeItem('cr_token');
+}
+
+// ===== Game modes =====
+const MODES = {
+  speed_duel: { name: 'Speed Duel', hint: 'Write the solution first.' },
+  bug_hunt: { name: 'Bug Hunt', hint: 'Find and fix the bug first.' },
+  optimization: { name: 'Optimization Battle', hint: 'Write the fastest correct code.' },
+};
+const getMode = () => { const m = localStorage.getItem('cr_mode'); return MODES[m] ? m : 'speed_duel'; };
+const arenaUrl = mode => `arena.html?game_mode=${mode}`;
+const goToMatch = (mode = getMode()) => { location.href = getUser() ? arenaUrl(mode) : 'login.html'; };
+
+// Draws the mode buttons inside every element with the data-mode-picker attribute.
+function renderModePickers() {
+  document.querySelectorAll('[data-mode-picker]').forEach(box => {
+    box.setAttribute('role', 'radiogroup');
+    box.setAttribute('aria-label', 'Game mode');
+    box.innerHTML = Object.entries(MODES).map(([id, m]) => {
+      const on = id === getMode();
+      const look = on ? 'border-indigo-500 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300'
+        : 'border-slate-300 text-slate-600 hover:border-indigo-400 dark:border-slate-700 dark:text-slate-300';
+      return `<button type="button" role="radio" aria-checked="${on}" data-mode="${id}" title="${m.hint}"
+        class="rounded-lg border px-4 py-2 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-indigo-500/40 ${look}">${m.name}</button>`;
+    }).join('');
+    box.querySelectorAll('button').forEach(b => b.onclick = () => {
+      localStorage.setItem('cr_mode', b.dataset.mode);
+      renderModePickers();
+    });
+  });
+}
+document.addEventListener('DOMContentLoaded', renderModePickers);
+
 const isDark = () => document.documentElement.classList.contains('dark');
 
 function applyTheme(t) {
@@ -24,78 +65,48 @@ function applyTheme(t) {
 }
 applyTheme(localStorage.getItem('cr_theme') || 'dark');
 
-// ===== Demo data =====
-const MOCK_PLAYERS = [
-  { username: 'Sara_Dev', elo: 1795, wins: 52, losses: 9 },
-  { username: 'Fariz', elo: 1620, wins: 34, losses: 12 },
-  { username: 'Hafiza', elo: 1480, wins: 28, losses: 15 },
-  { username: 'Danial', elo: 1310, wins: 19, losses: 14 },
-  { username: 'Newbie42', elo: 1050, wins: 5, losses: 7 },
-];
-const lsUsers = () => JSON.parse(localStorage.getItem('cr_users') || '[]');
-
+// ===== API =====
 async function http(path, opts = {}) {
-  const r = await fetch(API_URL + path, {
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.getItem('cr_token') || '') },
-    ...opts,
-  });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Server error');
-  return r.json();
+  const token = localStorage.getItem('cr_token');
+  let r;
+  try {
+    r = await fetch(API_URL + path, { ...opts, headers: { ...(token && { Authorization: 'Bearer ' + token }), ...opts.headers } });
+  } catch {
+    throw new Error('The server is not available. Please try again later.');
+  }
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    // FastAPI sends a list of problems when a form field is not valid
+    const detail = Array.isArray(body.detail) ? body.detail.map(d => d.msg).join('. ') : body.detail;
+    throw Object.assign(new Error(detail || 'Server error'), { status: r.status });
+  }
+  return body;
 }
 
-// ===== API layer: endpoints expected from Member 2 =====
 const api = {
   async register(username, email, password) {
-    if (!USE_MOCK) return http('/auth/register', { method: 'POST', body: JSON.stringify({ username, email, password }) });
-    const users = lsUsers();
-    if (users.find(u => u.username.toLowerCase() === username.toLowerCase())) throw new Error('This username is already taken.');
-    const u = { username, email, elo: 1000, wins: 0, losses: 0 };
-    users.push(u);
-    localStorage.setItem('cr_users', JSON.stringify(users));
-    localStorage.setItem('cr_user', JSON.stringify(u));
-    return u;
+    await http('/api/auth/register', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, email, password }),
+    });
+    return api.login(username, password);
   },
   async login(username, password) {
-    if (USE_REAL_AUTH) {
-      const r = await fetch(API_URL + '/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ username, password }),
-      });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Login failed');
-      const { access_token } = await r.json();
-      localStorage.setItem('cr_token', access_token);
-      const m = await fetch(API_URL + '/api/auth/me', { headers: { Authorization: 'Bearer ' + access_token } });
-      if (!m.ok) throw new Error('Could not load your profile');
-      const u = await m.json();
-      const user = { ...u, elo: u.elo_rating };
-      localStorage.setItem('cr_user', JSON.stringify(user));
-      return user;
+    const { access_token } = await http('/api/auth/login', { method: 'POST', body: new URLSearchParams({ username, password }) });
+    localStorage.setItem('cr_token', access_token);
+    return api.me();
+  },
+  // Fresh account data. An expired token ends the session.
+  async me() {
+    try {
+      return saveUser(await http('/api/auth/me'));
+    } catch (e) {
+      if (e.status === 401) clearSession();
+      throw e;
     }
-
-    if (!USE_MOCK) {
-      const d = await http('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
-      localStorage.setItem('cr_token', d.token);
-      localStorage.setItem('cr_user', JSON.stringify(d.user));
-      return d.user;
-    }
-    const u = lsUsers().find(x => x.username.toLowerCase() === username.toLowerCase());
-    if (!u) throw new Error('No account found. Please create one first.');
-    localStorage.setItem('cr_user', JSON.stringify(u));
-    return u;
   },
-  async leaderboard() {
-    if (!USE_MOCK) return http('/leaderboard');
-    return [...MOCK_PLAYERS, ...lsUsers()].sort((a, b) => b.elo - a.elo);
-  },
-  async history() {
-    if (!USE_MOCK) return http('/users/me/matches');
-    return [
-      { opponent: 'Fariz', mode: 'Speed Duel', result: 'win', delta: 18, date: 'Nov 20, 2026' },
-      { opponent: 'Hafiza', mode: 'Bug Hunt', result: 'loss', delta: -14, date: 'Nov 18, 2026' },
-      { opponent: 'Danial', mode: 'Optimization Battle', result: 'win', delta: 12, date: 'Nov 15, 2026' },
-    ];
-  },
+  leaderboard: () => http('/api/leaderboard?limit=100'),
+  history: username => http(`/api/users/${encodeURIComponent(username)}/matches`),
 };
 
 // ===== Shared navigation bar and footer =====
@@ -106,24 +117,24 @@ document.addEventListener('DOMContentLoaded', () => {
     const link = 'text-sm font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white';
     nav.className = 'sticky top-0 z-40 border-b border-slate-200 bg-white/80 backdrop-blur dark:border-slate-800 dark:bg-slate-950/80';
     nav.innerHTML = `
-    <div class="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
-      <a href="index.html" class="flex items-center gap-2 text-lg font-bold tracking-tight">
-        <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 font-mono text-sm text-white">&lt;/&gt;</span>CodeRace
+    <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <a href="index.html" aria-label="CodeRace" class="flex shrink-0 items-center gap-2 text-lg font-bold tracking-tight">
+        <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 font-mono text-sm text-white">&lt;/&gt;</span><span class="hidden sm:inline">CodeRace</span>
       </a>
-      <nav class="flex items-center gap-5">
+      <nav class="flex min-w-0 items-center gap-3 sm:gap-5">
         <a href="leaderboard.html" class="${link}">Leaderboard</a>
-        ${u ? `<a href="profile.html" class="${link}">${u.username}</a>
-               <button id="logout" class="${link}">Log out</button>`
+        ${u ? `<a href="profile.html" class="${link} truncate">${u.username}</a>
+               <button id="logout" class="${link} shrink-0">Log out</button>`
             : `<a href="login.html" class="${link}">Log in</a>
                <a href="register.html" class="btn-primary !py-1.5">Sign up</a>`}
-        <button id="themeBtn" aria-label="Toggle theme" class="rounded-lg border border-slate-300 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+        <button id="themeBtn" aria-label="Toggle theme" class="shrink-0 rounded-lg border border-slate-300 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
           <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
         </button>
       </nav>
     </div>`;
     document.getElementById('themeBtn').onclick = () => applyTheme(isDark() ? 'light' : 'dark');
     const lo = document.getElementById('logout');
-    if (lo) lo.onclick = () => { localStorage.removeItem('cr_user'); localStorage.removeItem('cr_token'); location.href = 'index.html'; };
+    if (lo) lo.onclick = () => { clearSession(); location.href = 'index.html'; };
   }
   const f = document.getElementById('footer');
   if (f) {

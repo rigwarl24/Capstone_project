@@ -12,19 +12,20 @@ from test_submit import (
     MATCH_START_TIMEOUT,
     PLAYERS,
     WS_URL,
+    find_problem,
     login,
     read_messages,
     wait_for_type,
 )
 
 SUBMIT_TIMEOUT = 30
-INFINITE_LOOP = "def two_sum(nums, target):\n    while True:\n        pass"
+INFINITE_LOOP = "def {name}(*args):\n    while True:\n        pass"
 
 
 async def run_test() -> bool:
     for username, password in PLAYERS:
         if not password:
-            raise RuntimeError("Mot de passe de test manquant (variables REALTIME_TEST_...)")
+            raise RuntimeError("Test password is missing (REALTIME_TEST_... variables)")
 
     sockets = {}
     readers = []
@@ -60,8 +61,9 @@ async def run_test() -> bool:
         match_id = match_starts[0][1].get("data", {}).get("match_id")
 
         jeremie = PLAYERS[0][0]
+        code = INFINITE_LOOP.format(name=find_problem(events)["function_name"])
         await sockets[jeremie].send(json.dumps({
-            "type": "submit", "data": {"code": INFINITE_LOOP},
+            "type": "submit", "data": {"code": code},
         }))
         print(f"-> {jeremie}: submit (while True)")
         sent_at = time.monotonic()
@@ -69,12 +71,16 @@ async def run_test() -> bool:
         received_at, result = await wait_for_type(
             queues[jeremie], "submit_result", SUBMIT_TIMEOUT)
         data = result.get("data", {})
-        print(f"Verdict recu apres {received_at - sent_at:.1f} s : {data.get('verdict')}")
+        print(f"Verdict received after {received_at - sent_at:.1f} s : {data.get('verdict')}")
 
         if data.get("match_id") != match_id:
-            raise AssertionError(f"match_id inattendu: {data.get('match_id')!r}")
+            raise AssertionError(f"Unexpected match_id: {data.get('match_id')!r}")
         if data.get("verdict") != "time_limit_exceeded":
-            raise AssertionError(f"Verdict inattendu: {data.get('verdict')!r}")
+            raise AssertionError(f"Unexpected verdict: {data.get('verdict')!r}")
+        # Finish the match, otherwise it would block the next test
+        await sockets[PLAYERS[0][0]].send(json.dumps({"type": "forfeit", "data": {}}))
+        await wait_for_type(queues[PLAYERS[0][0]], "match_end", 5)
+        await asyncio.sleep(1)
         return True
     finally:
         for websocket in sockets.values():
@@ -93,7 +99,7 @@ def main() -> int:
         print(f"FAIL: {type(error).__name__}: {error}")
         return 1
     if passed:
-        print("PASS: while True: a donne time_limit_exceeded dans un vrai duel.")
+        print("PASS: while True: gave time_limit_exceeded in a real duel.")
         return 0
     print("FAIL")
     return 1

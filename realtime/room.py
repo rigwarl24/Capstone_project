@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import math
 import time
@@ -10,20 +11,56 @@ from config import settings
 from protocol import (
     S_COUNTDOWN, S_ERROR, S_MATCH_END, S_MATCH_START,
     S_OPPONENT_CONNECTION_LOST, S_OPPONENT_PROGRESS, S_OPPONENT_RECONNECTED, S_OPPONENT_RESULT,
-    S_RECONNECTED, S_SUBMIT_RESULT, S_TICK, make_msg,
+    S_RATING_UPDATE, S_RECONNECTED, S_RUN_RESULT, S_SUBMIT_RESULT, S_TICK, make_msg,
 )
 
 log = logging.getLogger("coderace.room")
 
 COUNTDOWN_SECONDS = 3
+MAX_SHOWN_CHARS = 2000
+
+VERDICT_MESSAGES = {
+    "accepted": "Accepted",
+    "wrong_answer": "Wrong answer",
+    "compile_error": "Compilation error",
+    "runtime_error": "Runtime error",
+    "time_limit_exceeded": "Time limit exceeded",
+    "memory_limit_exceeded": "Memory limit exceeded",
+    "output_limit_exceeded": "Output limit exceeded",
+    "internal_error": "Judge error",
+}
+
+
+def _count(value) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _public_results(tests) -> list[dict]:
+    """One entry per test. Details are included for visible tests only."""
+    results = []
+    for test in tests if isinstance(tests, list) else []:
+        hidden = test.get("hidden") is not False
+        entry = {"hidden": hidden, "status": test.get("status")}
+        if not hidden:
+            for key in ("input", "expected", "error"):
+                if key in test:
+                    entry[key] = test[key]
+            if "output" in test:
+                fits = len(json.dumps(test["output"])) <= MAX_SHOWN_CHARS
+                entry["output"] = test["output"] if fits else "(output is too long to show)"
+            if test.get("stdout"):
+                entry["stdout"] = test["stdout"][:MAX_SHOWN_CHARS]
+        results.append(entry)
+    return results
 
 
 class Room:
-    """Un duel entre deux joueurs : compte à rebours, puis chronomètre."""
+    """A duel between two players: countdown, then the match timer."""
 
     def __init__(
         self, match_id: int, problem_id: int, game_mode: str, players: list[str],
-        duration_seconds: int, registry,
+        duration_seconds: int, registry, problem: dict | None = None,
+        elos: dict[str, int] | None = None,
     ):
         self.match_id = match_id
         self.problem_id = problem_id
@@ -31,6 +68,8 @@ class Room:
         self.players = players
         self.duration = duration_seconds
         self.registry = registry
+        self.problem = problem or {}
+        self.elos = elos or {}
         self.started_at: float | None = None
         self.ended = False
         self._task: asyncio.Task | None = None
@@ -83,7 +122,7 @@ class Room:
             await self.end("error")
 
     async def end(self, reason: str, **extra):
-        """Termine le duel (une seule fois) et prévient les deux joueurs."""
+        """End the duel (only once) and tell both players."""
         if self.ended:
             return
         self.ended = True
@@ -112,8 +151,9 @@ class Room:
                 pass
         await self.broadcast(S_MATCH_END, {"match_id": self.match_id, "reason": reason, **extra})
         winner = extra.get("winner")
+        saved = None
         try:
-            await api_client.finish_match(
+            saved = await api_client.finish_match(
                 self.match_id,
                 winner_username=winner,
                 abandoned=(
@@ -125,6 +165,24 @@ class Room:
             log.error("finish_match failed for match %s: %s", self.match_id, error)
         finally:
             self.registry.remove(self)
+        if saved is not None:
+            await self._send_ratings(saved)
+
+    async def _send_ratings(self, saved: dict):
+        """Send each player the rating that the API has just saved."""
+        for side in (saved.get("player1"), saved.get("player2")):
+            if not isinstance(side, dict) or side.get("elo_change") is None:
+                continue
+            elo = max(0, side["elo_before"] + side["elo_change"])
+            player = manager.active.get(side["username"])
+            if player is not None:
+                player.elo = elo  # used by the next search on this connection
+            await manager.send(side["username"], make_msg(S_RATING_UPDATE, {
+                "match_id": self.match_id,
+                "elo_before": side["elo_before"],
+                "elo_change": side["elo_change"],
+                "elo": elo,
+            }))
 
     async def connection_lost(self, username: str):
         if (
@@ -177,11 +235,16 @@ class Room:
         if task is not None:
             task.cancel()
 
+        opponent = next(player for player in self.players if player != username)
+        # A reloaded page has lost everything, so send the whole match again
         await manager.send(username, make_msg(S_RECONNECTED, {
             "match_id": self.match_id,
+            "game_mode": self.game_mode,
+            "started": self.started_at is not None,
             "remaining": max(0, math.ceil(self.remaining())),
+            "opponent": {"username": opponent, "elo": self.elos.get(opponent)},
+            "problem": self.problem,
         }))
-        opponent = next(player for player in self.players if player != username)
         await manager.send(opponent, make_msg(
             S_OPPONENT_RECONNECTED, {"match_id": self.match_id}))
 
@@ -257,11 +320,12 @@ class Room:
         }
         return True
 
-    async def submit(self, username: str, code: str):
+    async def _claim_run(self, username: str) -> bool:
+        """One run at a time and a 2-second pause, shared by Run Tests and Submit."""
         if self.ended or self.started_at is None:
             await manager.send(
                 username, make_msg(S_ERROR, {"reason": "match not running"}))
-            return
+            return False
 
         now = time.monotonic()
         last_submission = self._last_submission_at.get(username)
@@ -271,10 +335,46 @@ class Room:
         ):
             await manager.send(
                 username, make_msg(S_ERROR, {"reason": "too many submissions"}))
-            return
+            return False
 
         self._last_submission_at[username] = now
         self._submissions_in_progress.add(username)
+        return True
+
+    async def run_tests(self, username: str, code: str):
+        """Run the visible tests only: private, and it never ends the match."""
+        if not await self._claim_run(username):
+            return
+        try:
+            try:
+                result = await api_client.execute_code(
+                    self.problem_id, code, scope="visible")
+            except api_client.ApiError:
+                result = {"verdict": "internal_error"}
+            if self.ended:
+                return
+            await manager.send(username, make_msg(
+                S_RUN_RESULT, self._result_payload(result)))
+        finally:
+            self._submissions_in_progress.discard(username)
+
+    def _result_payload(self, result: dict, verdict: str | None = None) -> dict:
+        verdict = verdict or result.get("verdict")
+        if verdict not in VERDICT_MESSAGES:
+            verdict = "internal_error"
+        return {
+            "match_id": self.match_id,
+            "verdict": verdict,
+            "passed": _count(result.get("passed")),
+            "total": _count(result.get("total")),
+            "message": VERDICT_MESSAGES[verdict],
+            "error": result.get("error") if isinstance(result.get("error"), dict) else None,
+            "results": _public_results(result.get("tests")),
+        }
+
+    async def submit(self, username: str, code: str):
+        if not await self._claim_run(username):
+            return
         try:
             try:
                 result = await api_client.execute_code(
@@ -290,11 +390,7 @@ class Room:
                 return
 
             verdict = result.get("verdict", "internal_error")
-            if verdict not in {
-                "accepted", "wrong_answer", "compile_error", "runtime_error",
-                "time_limit_exceeded", "memory_limit_exceeded",
-                "output_limit_exceeded", "internal_error",
-            }:
+            if verdict not in VERDICT_MESSAGES:
                 verdict = "internal_error"
             if (
                 self.game_mode == "optimization"
@@ -319,30 +415,13 @@ class Room:
                 self.ended = True
                 if self._task and self._task is not asyncio.current_task():
                     self._task.cancel()
-            messages = {
-                "accepted": "Accepted",
-                "wrong_answer": "Wrong answer",
-                "compile_error": "Compilation error",
-                "runtime_error": "Runtime error",
-                "time_limit_exceeded": "Time limit exceeded",
-                "memory_limit_exceeded": "Memory limit exceeded",
-                "output_limit_exceeded": "Output limit exceeded",
-                "internal_error": "Judge error",
-            }
-            passed = result.get("passed", 0)
-            total = result.get("total", 0)
-            await manager.send(username, make_msg(S_SUBMIT_RESULT, {
-                "match_id": self.match_id,
-                "verdict": verdict,
-                "passed": passed if isinstance(passed, int) and not isinstance(passed, bool) else 0,
-                "total": total if isinstance(total, int) and not isinstance(total, bool) else 0,
-                "message": messages[verdict],
-            }))
+            payload = self._result_payload(result, verdict)
+            await manager.send(username, make_msg(S_SUBMIT_RESULT, payload))
             opponent = next(player for player in self.players if player != username)
             await manager.send(opponent, make_msg(S_OPPONENT_RESULT, {
                 "match_id": self.match_id,
-                "passed": passed if isinstance(passed, int) and not isinstance(passed, bool) else 0,
-                "total": total if isinstance(total, int) and not isinstance(total, bool) else 0,
+                "passed": payload["passed"],
+                "total": payload["total"],
             }))
             if solves_match:
                 extra = {"winner": winner}
@@ -354,7 +433,7 @@ class Room:
 
 
 class RoomRegistry:
-    """Le carnet des salles ouvertes : retrouver la salle d'un joueur."""
+    """The list of open rooms: finds the room of a player."""
 
     def __init__(self):
         self.by_match: dict[int, Room] = {}
@@ -362,9 +441,11 @@ class RoomRegistry:
 
     def create(
         self, match_id: int, problem_id: int, game_mode: str, players: list[str],
-        duration_seconds: int,
+        duration_seconds: int, problem: dict | None = None,
+        elos: dict[str, int] | None = None,
     ) -> Room:
-        room = Room(match_id, problem_id, game_mode, players, duration_seconds, self)
+        room = Room(match_id, problem_id, game_mode, players, duration_seconds, self,
+                    problem=problem, elos=elos)
         self.by_match[match_id] = room
         for username in players:
             self.by_player[username] = room

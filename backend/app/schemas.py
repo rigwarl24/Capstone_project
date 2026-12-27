@@ -72,9 +72,10 @@ class LeaderboardEntry(BaseModel):
     rank_tier: str
     matches_played: int
     wins: int
+    losses: int
+    draws: int
     win_rate: float
 
-    
 
 class PublicTestCase(BaseModel):
     input: list
@@ -97,6 +98,7 @@ class ProblemPublic(BaseModel):
     starter_code: str
     time_limit_ms: int
     memory_limit_mb: int
+    total_tests: int     # visible + hidden, so the arena can show the real number
     visible_tests: list[PublicTestCase]
 
 

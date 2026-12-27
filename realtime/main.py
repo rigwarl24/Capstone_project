@@ -11,7 +11,8 @@ from config import settings
 from manager import Player, manager
 from matchmaking import Matchmaker, QueueEntry
 from protocol import (
-    C_CANCEL_QUEUE, C_CODE_PULSE, C_FIND_MATCH, C_FORFEIT, C_SUBMIT, S_CONNECTED,
+    C_CANCEL_QUEUE, C_CODE_PULSE, C_FIND_MATCH, C_FORFEIT, C_RUN_TESTS, C_SUBMIT,
+    S_CONNECTED,
     S_ERROR, S_MATCH_FOUND, S_QUEUE_CANCELLED, S_QUEUED, make_msg,
 )
 from room import registry
@@ -21,8 +22,8 @@ GAME_MODES = {"speed_duel", "bug_hunt", "optimization"}
 
 
 async def start_match(a: QueueEntry, b: QueueEntry):
-    """Appelée quand deux joueurs sont appariés."""
-    # Un joueur a pu se déconnecter entre-temps : on remet l'autre en file
+    """Called when two players have been paired."""
+    # A player may have left in the meantime: put the other one back in the queue
     for me, other in ((a, b), (b, a)):
         if not manager.is_online(me.username):
             if manager.is_online(other.username):
@@ -47,11 +48,12 @@ async def start_match(a: QueueEntry, b: QueueEntry):
             "problem": problem,
         }))
 
-    # La salle du duel : compte à rebours, puis chronomètre
+    # The duel room: countdown, then the match timer
     room = registry.create(
         match["id"], match["problem_id"], match["game_mode"],
         [a.username, b.username],
-        settings.match_duration_seconds)
+        settings.match_duration_seconds,
+        problem=problem, elos={a.username: a.elo, b.username: b.elo})
     room.start()
 
 
@@ -77,7 +79,7 @@ async def health():
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket, token: str = ""):
-    # Un navigateur ne peut pas mettre d'en-tête sur un WebSocket : le JWT passe en paramètre d'URL
+    # A browser cannot set headers on a WebSocket, so the JWT is a URL parameter
     await ws.accept()
     try:
         profile = await api.get_me(token)
@@ -89,10 +91,12 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
     player = Player(user_id=profile["id"], username=profile["username"],
                     elo=profile["elo_rating"], ws=ws)
     await manager.register(player)
+    await matchmaker.remove(player.username)  # drop a search started in an older tab
+    room = registry.get_by_player(player.username)
     await manager.send(player.username, make_msg(S_CONNECTED, {
         "username": player.username, "elo": player.elo,
-        "rank_tier": profile["rank_tier"]}))
-    room = registry.get_by_player(player.username)
+        "rank_tier": profile["rank_tier"],
+        "in_match": room is not None and not room.ended}))
     if room:
         await room.connection_restored(player.username, ws)
 
@@ -150,7 +154,7 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
                 else:
                     await room.relay_progress(player.username, chars)
 
-            elif msg_type == C_SUBMIT:
+            elif msg_type in (C_SUBMIT, C_RUN_TESTS):
                 room = registry.get_by_player(player.username)
                 if room is None:
                     await manager.send(
@@ -161,7 +165,8 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
                     await manager.send(
                         player.username, make_msg(S_ERROR, {"reason": "invalid code"}))
                     continue
-                asyncio.create_task(room.submit(player.username, code))
+                action = room.submit if msg_type == C_SUBMIT else room.run_tests
+                asyncio.create_task(action(player.username, code))
 
             else:
                 await manager.send(player.username, make_msg(S_ERROR, {"reason": f"unhandled: {msg_type}"}))
@@ -173,11 +178,11 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
             await matchmaker.remove(player.username)
             room = registry.get_by_player(player.username)
             log.warning(
-                "deconnexion de %s à %s, salle: %s, match_id: %s",
+                "%s disconnected at %s, room: %s, match_id: %s",
                 player.username,
                 datetime.now().strftime("%H:%M:%S"),
                 room,
-                room.match_id if room else "aucune",
+                room.match_id if room else "none",
             )
             if room:
                 await room.connection_lost(player.username)

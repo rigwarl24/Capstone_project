@@ -18,7 +18,7 @@ def get_leaderboard(
     rows = db.execute(
         text("""
             SELECT
-                username, elo_rating, rank_tier, matches_played, wins,
+                username, elo_rating, rank_tier, matches_played, wins, losses, draws,
                 ROUND(IF(matches_played = 0, 0, wins * 100 / matches_played), 1) AS win_rate
             FROM users
             ORDER BY elo_rating DESC, wins DESC, id ASC
