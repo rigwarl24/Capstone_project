@@ -1,5 +1,11 @@
-"""Starts the whole CodeRace project on this computer. Usually opened by start.bat."""
+"""Starts the whole CodeRace project on this computer.
+
+start.bat         -> play on this computer
+start-online.bat  -> also open the site to the internet with a temporary link (--online)
+"""
+import ctypes
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -23,6 +29,15 @@ SERVICES = [  # name, folder, command, port, health address
     ("realtime", "realtime", ["-m", "uvicorn", "main:app", "--port", "8002"], 8002, "/health"),
     ("site", "frontend", ["-m", "http.server", "5500", "--bind", "127.0.0.1"], 5500, "/index.html"),
 ]
+
+
+ONLINE = "--online" in sys.argv
+GATEWAY_PORT = 8090
+TUNNEL = "coderace-tunnel"
+if ONLINE:
+    SERVICES.append(("gateway", "online", [
+        "-m", "uvicorn", "gateway:app", "--port", str(GATEWAY_PORT),
+        "--no-access-log", "--log-level", "warning", "--ws-max-size", "400000"], GATEWAY_PORT, "/health"))
 
 
 def stop(text):
@@ -145,6 +160,48 @@ def build_sandbox():
         stop(f"the sandbox image was not built:\n{built.stderr[-1500:]}")
 
 
+def keep_awake(on):
+    """Windows must not go to sleep while people play."""
+    if os.name == "nt":
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
+
+
+def open_tunnel():
+    """Start a Cloudflare Quick Tunnel in Docker and return its public address."""
+    docker("rm", "--force", TUNNEL)
+    network = [] if os.name == "nt" or sys.platform == "darwin" else ["--network", "host"]
+    host = "127.0.0.1" if network else "host.docker.internal"
+    started = docker("run", "--detach", "--name", TUNNEL, *network, "cloudflare/cloudflared:latest",
+                     "tunnel", "--no-autoupdate", "--url", f"http://{host}:{GATEWAY_PORT}")
+    if started.returncode != 0:
+        stop(f"the Cloudflare tunnel did not start:\n{started.stderr}")
+    text = ""
+    for _ in range(60):
+        logs = docker("logs", TUNNEL)
+        text = logs.stdout + logs.stderr
+        link = re.search(r"https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com", text)
+        if link and "Registered tunnel connection" in text:
+            return link.group()
+        if not tunnel_running():
+            break
+        time.sleep(1)
+    stop(f"Cloudflare did not give a link. Check the internet and try again.\n{text[-1500:]}")
+
+
+def tunnel_running():
+    state = docker("inspect", "--format", "{{.State.Running}}", TUNNEL)
+    return state.stdout.strip() == "true"
+
+
+def show_link(link):
+    print("\n" + "=" * 60)
+    print(f"ONLINE. Send this link to the players:\n\n   {link}\n")
+    print("If it does not open at once, wait a minute.")
+    print("The link works only while this window is open, and it changes")
+    print("after every start. Give it only to people you know.")
+    print("=" * 60, flush=True)
+
+
 def start_services():
     LOGS.mkdir(exist_ok=True)
     processes = []
@@ -168,17 +225,27 @@ def start_services():
                 stop(f"{name} does not answer, see logs/{name}.log")
 
         print("\nREADY. Site: http://localhost:5500")
+        if ONLINE:
+            print("Opening the site to the internet, please wait...", flush=True)
+            keep_awake(True)
+            show_link(open_tunnel())
         print("Keep this window open while you play. Press Ctrl+C to stop everything.")
         if "--no-browser" not in sys.argv:
             webbrowser.open("http://localhost:5500")
         while True:
-            time.sleep(2)
+            time.sleep(5)
+            if ONLINE and not tunnel_running():
+                print("\nThe tunnel stopped. Opening a new one...", flush=True)
+                show_link(open_tunnel())
             for (name, *_), process in zip(SERVICES, processes):
                 if process.poll() is not None:
                     stop(f"{name} stopped, see logs/{name}.log")
     except KeyboardInterrupt:
         print("\nStopping...")
     finally:
+        if ONLINE:
+            docker("rm", "--force", TUNNEL)
+            keep_awake(False)
         for process in processes:
             if process.poll() is None:
                 process.terminate()

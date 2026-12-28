@@ -16,5 +16,24 @@ You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and
 To play on one computer, log in as two players: one in a normal window and one
 in a private window. Accounts and matches are kept between starts.
 
+## Play online
+
+Double-click `start-online.bat` instead of `start.bat`. It starts the same project and
+prints a public `https://....trycloudflare.com` link. Nobody else has to install anything.
+
+- No account, domain or router settings are needed. The first start downloads the
+  `cloudflare/cloudflared` Docker image.
+- The link works only while the window is open and the computer is on, and it is
+  different after every start. Keep the laptop plugged in and do not close the lid.
+- Players' code runs in closed Docker containers on this computer. Give the link only to
+  people you know and stop the project (Ctrl+C) after the demo.
+- This is a demo setup: a Cloudflare Quick Tunnel has no guarantee and allows up to 200
+  requests at the same time.
+
+Only `online/gateway.py` is visible from the internet. It serves the site, forwards the
+public API calls and the WebSocket, and limits the number of requests and wrong passwords.
+
+## Notes
+
 If `backend/.env` already points to your own MySQL server, it is used instead of
 the Docker one. If something does not start, look in the `logs` folder.

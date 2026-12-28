@@ -6,7 +6,7 @@
   const requested = new URLSearchParams(location.search).get('game_mode');
   let gameMode = MODES[requested] ? requested : getMode();
   const token = localStorage.getItem('cr_token');
-  const socketUrl = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.hostname || 'localhost'}:8002/ws?token=${encodeURIComponent(token)}`;
+  const socketUrl = `${WS_URL}?token=${encodeURIComponent(token)}`;
 
   let socket;
   let retryDelay = 1000;
