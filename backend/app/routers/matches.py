@@ -2,6 +2,7 @@
 
 Flow:  POST /api/matches            -> start a duel, pick a problem, save ratings
        POST /api/matches/{id}/finish -> save the result and update both players' Elo
+       POST /api/matches/abandon-open -> close matches left open by an engine restart
 """
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import text
@@ -117,6 +118,23 @@ def create_match(data: MatchCreate, db: DbConnection):
            "elo1": p1.elo_rating, "elo2": p2.elo_rating})
     db.commit()
     return _get_match(db, result.lastrowid)
+
+
+@router.post("/abandon-open", dependencies=[InternalOnly])
+def abandon_open_matches(db: DbConnection):
+    """Internal: close every unfinished match without rating changes.
+
+    The real-time engine calls this when it starts. Its rooms live in memory, so a match
+    that is still open at that moment can never be finished and would block its players.
+    """
+    result = db.execute(text("""
+        UPDATE matches
+        SET status = 'abandoned', player1_elo_change = 0, player2_elo_change = 0,
+            ended_at = NOW(), duration_seconds = TIMESTAMPDIFF(SECOND, started_at, NOW())
+        WHERE status = 'in_progress'
+    """))
+    db.commit()
+    return {"abandoned": result.rowcount}
 
 
 @router.post("/{match_id}/finish", response_model=MatchDetail, dependencies=[InternalOnly])

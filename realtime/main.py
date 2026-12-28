@@ -21,6 +21,26 @@ log = logging.getLogger("coderace.main")
 GAME_MODES = {"speed_duel", "bug_hunt", "optimization"}
 
 
+_old_matches_closed = False
+_closing_old_matches = asyncio.Lock()
+
+
+async def close_old_matches():
+    """Matches from before a restart have no room any more and would block their players.
+
+    Runs once, before the first new match. The API may start later than the engine, so a
+    failed call is repeated when the first two players are paired.
+    """
+    global _old_matches_closed
+    async with _closing_old_matches:
+        if not _old_matches_closed:
+            result = await api.abandon_open_matches()
+            _old_matches_closed = True
+            if result["abandoned"]:
+                log.warning("closed %s unfinished match(es) from before the restart",
+                            result["abandoned"])
+
+
 async def start_match(a: QueueEntry, b: QueueEntry):
     """Called when two players have been paired."""
     # A player may have left in the meantime: put the other one back in the queue
@@ -31,6 +51,7 @@ async def start_match(a: QueueEntry, b: QueueEntry):
             return
 
     try:
+        await close_old_matches()
         match = await api.create_match(a.username, b.username, a.game_mode)
         problem = await api.get_problem(match["problem_id"])
     except api.ApiError as error:
@@ -62,6 +83,10 @@ matchmaker = Matchmaker(on_pair=start_match)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        await close_old_matches()
+    except api.ApiError:
+        pass  # the API is not ready yet
     matchmaker.start()
     yield
     await matchmaker.stop()
