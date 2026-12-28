@@ -63,6 +63,12 @@ async def finish_match(match_id: int, winner_username: str | None = None,
     ) 
 
 
+async def abandon_open_matches() -> dict:
+    """Close the matches that were left open when the engine stopped."""
+    return await _request(
+        "POST", f"{settings.backend_url}/api/matches/abandon-open", headers=_internal_headers())
+
+
 async def execute_code(problem_id: int, code: str, scope: str = "all") -> dict:
     try:
         response = await _client.post(

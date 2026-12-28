@@ -1,6 +1,9 @@
 // ===== Config =====
-// The API runs on the same computer as the website, on port 8000.
-const API_URL = `${location.protocol}//${location.hostname || 'localhost'}:8000`;
+// Local start: the site is on port 5500, the API on 8000 and the real-time engine on 8002.
+// Online demo: everything has the same address (see online/gateway.py).
+const LOCAL = location.port === '5500';
+const API_URL = LOCAL ? `${location.protocol}//${location.hostname}:8000` : location.origin;
+const WS_URL = (LOCAL ? `${location.protocol}//${location.hostname}:8002` : location.origin).replace(/^http/, 'ws') + '/ws';
 
 // ===== Ranks =====
 const RANKS = [
